@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"github.com/ubavic/bas-celik/v2/internal/gui/widgets"
 	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 	"github.com/ubavic/bas-celik/v2/internal/smartbox"
@@ -15,34 +13,21 @@ func startSmartboxUI() {
 	preferences := state.app.Preferences()
 	modulePaths := getValidModulePaths(preferences)
 
-	rows := container.New(layout.NewVBoxLayout(), state.toolbar, state.startPage, state.documentUiMainContainer, state.statusBar)
-	state.documentUi = rows
-
-	state.mainContainer.Add(state.documentUi)
-
 	port, loadedVendors, err := smartbox.StartServer(modulePaths)
 	if err != nil {
-		setStartPage("smartbox.error", "", err)
-		state.statusBar.SetStatus(err.Error(), true)
-		state.statusBar.Refresh()
+		state.shell.ShowStart("smartbox.error", "", err)
+		state.shell.SetStatusText(err.Error(), true)
 	} else {
 		StartSmartboxRunningPage(port, loadedVendors)
 	}
 
-	resizeWindow(true)
 	state.window.ShowAndRun()
 }
 
 func StartSmartboxRunningPage(port string, vendors []string) {
-	smartboxPage := widgets.NewSmartboxPage(t("smartbox.running"), t("smartbox.port")+": "+port, vendors)
-
-	fyne.Do(func() {
-		state.startPage.Hide()
-		state.documentUiMainContainer.RemoveAll()
-		state.documentUiMainContainer.Add(smartboxPage)
-		state.documentUiMainContainer.Show()
-		state.documentUiMainContainer.Refresh()
-	})
+	state.shell.ShowBuilt(func() fyne.CanvasObject {
+		return widgets.NewSmartboxPage(t("smartbox.running"), t("smartbox.port")+": "+port, vendors)
+	}, KeepSize)
 }
 
 type PathStorage interface {

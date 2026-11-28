@@ -20,23 +20,18 @@ import (
 )
 
 func cryptoList() {
-	if state.cryptoUiContainer.Visible() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	if state.cryptoUi != nil {
 		return
 	}
-
-	state.mu.Lock()
 
 	createCryptoUI()
 
 	if state.cryptoUi != nil {
-		state.startPage.Hide()
-		state.unknownCardPage.Hide()
-		state.documentUiMainContainer.Hide()
-		state.cryptoUiContainer.Add(state.cryptoUi)
-		state.cryptoUiContainer.Show()
+		state.shell.Show(state.cryptoUi, KeepSize)
 	}
-
-	state.mu.Unlock()
 }
 
 func createCryptoUI() {
@@ -46,7 +41,7 @@ func createCryptoUI() {
 	gemaltoCard, ok := state.cardDocument.(*card.Gemalto)
 	if !ok {
 		state.cryptoUi = nil
-		setStatus("crypto.wrongCard", fmt.Errorf("card could not be casted to Gemalto card"))
+		state.shell.SetStatus("crypto.wrongCard", fmt.Errorf("card could not be casted to Gemalto card"))
 		return
 	}
 
@@ -221,7 +216,7 @@ func saveCert() {
 
 	fDialog := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
 		if err != nil {
-			setStatus("error.writingCert", fmt.Errorf("writing certificate: %w", err))
+			state.shell.SetStatus("error.writingCert", fmt.Errorf("writing certificate: %w", err))
 			return
 		}
 
@@ -240,17 +235,17 @@ func saveCert() {
 
 		err = pem.Encode(w, &pemBlock)
 		if err != nil {
-			setStatus("error.writingCert", fmt.Errorf("encoding certificate: %w", err))
+			state.shell.SetStatus("error.writingCert", fmt.Errorf("encoding certificate: %w", err))
 			return
 		}
 
 		err = w.Close()
 		if err != nil {
-			setStatus("error.writingCert", fmt.Errorf("writing certificate: %w", err))
+			state.shell.SetStatus("error.writingCert", fmt.Errorf("writing certificate: %w", err))
 			return
 		}
 
-		setStatus("ui.certSaved", nil)
+		state.shell.SetStatus("ui.certSaved", nil)
 	}, state.window)
 
 	fDialog.SetFilter(storage.NewExtensionFileFilter([]string{".pem", ".crt", ".cer"}))
@@ -268,10 +263,12 @@ func saveCert() {
 
 func closeCryptoUi() {
 	state.mu.Lock()
-	state.cryptoUiContainer.Hide()
-	state.documentUiMainContainer.Show()
-	state.cryptoUiContainer.RemoveAll()
+	state.cryptoUi = nil
 	state.mu.Unlock()
+
+	if state.documentPage != nil {
+		state.shell.Show(state.documentPage, KeepSize)
+	}
 }
 
 func sanitizeFilename(input string) string {

@@ -3,7 +3,6 @@ package gui
 import (
 	"fmt"
 	"runtime"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -12,7 +11,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/ubavic/bas-celik/v2/document"
 	"github.com/ubavic/bas-celik/v2/internal/gui/reader"
-	"github.com/ubavic/bas-celik/v2/internal/gui/translation"
 	"github.com/ubavic/bas-celik/v2/internal/gui/widgets"
 	"github.com/ubavic/bas-celik/v2/internal/logger"
 )
@@ -20,18 +18,7 @@ import (
 func startCardReaderUI() {
 	widgets.SetClipboard(copyToClipboard)
 
-	spacer := widgets.NewSpacer()
-
-	poller, pollerErr := reader.NewPoller(state.toolbar, connectToCard)
-
-	rows := container.New(layout.NewVBoxLayout(), state.toolbar, spacer, state.startPage, state.unknownCardPage, state.documentUiMainContainer, state.cryptoUiContainer)
-	columns := container.New(layout.NewHBoxLayout(), layout.NewSpacer(), rows, layout.NewSpacer())
-
-	state.documentUi = columns
-
-	state.mainContainer.Add(state.documentUi)
-
-	state.cryptoUiContainer.Hide()
+	poller, pollerErr := reader.NewPoller(state.shell.Toolbar(), connectToCard)
 
 	if pollerErr == nil {
 		poller.StartPoller()
@@ -40,116 +27,57 @@ func startCardReaderUI() {
 		if runtime.GOOS == "linux" {
 			explanation = t("error.contextFail.linux")
 		}
-		setStartPage("error.contextFail", explanation, pollerErr)
+		state.shell.ShowStart("error.contextFail", explanation, pollerErr)
 	}
 
 	state.window.ShowAndRun()
 }
 
-func setUI(doc document.Document) {
-	fyne.Do(func() {
-		var page *fyne.Container
-		buttonBarObjects := []fyne.CanvasObject{state.statusBar, layout.NewSpacer()}
+// showDocument shows the page for doc. Safe to call from any goroutine.
+func showDocument(doc document.Document) {
+	state.shell.ShowBuilt(func() fyne.CanvasObject {
+		page := documentPage(doc)
+		state.documentPage = page
 
-		switch doc := doc.(type) {
-		case *document.IdDocument:
-			page = pageID(doc)
-		case *document.MedicalDocument:
-			updateButton := widget.NewButton(t("ui.update"), updateMedicalDocHandler(doc))
-			buttonBarObjects = append(buttonBarObjects, updateButton)
-			page = pageMedical(doc)
-		case *document.VehicleDocument:
-			page = pageVehicle(doc)
-		}
-
-		savePdfButton := widget.NewButton(t("ui.savePdf"), savePdf(doc))
-		saveXlsxButton := widget.NewButton(t("ui.saveXlsx"), saveXlsx(doc))
-		buttonBarObjects = append(buttonBarObjects, saveXlsxButton, savePdfButton)
-
-		buttonBar := container.New(layout.NewHBoxLayout(), buttonBarObjects...)
-
-		state.documentUiMainContainer.RemoveAll()
-		state.documentUiMainContainer.Add(page)
-		state.documentUiMainContainer.Add(buttonBar)
-
-		state.startPage.Hide()
-		state.unknownCardPage.Hide()
-		state.documentUiMainContainer.Show()
-
-		resizeWindowNow(false)
-	})
+		return page
+	}, FitContent)
 }
 
-// safe to call from any goroutine.
-func setStartPage(statusId, explanation string, err error) {
-	status := t(statusId)
+// documentPage builds the page that shows doc: the document itself above a
+// button bar with the status bar and the save buttons. It must run on the Fyne
+// goroutine.
+func documentPage(doc document.Document) *fyne.Container {
+	var page *fyne.Container
+	buttonBarObjects := []fyne.CanvasObject{state.shell.StatusBar(), layout.NewSpacer()}
 
-	isError := err != nil
-
-	if isError {
-		logger.Error(err)
-	} else {
-		logger.Info(translation.EnglishTranslation(statusId))
+	switch doc := doc.(type) {
+	case *document.IdDocument:
+		page = pageID(doc)
+	case *document.MedicalDocument:
+		updateButton := widget.NewButton(t("ui.update"), updateMedicalDocHandler(doc))
+		buttonBarObjects = append(buttonBarObjects, updateButton)
+		page = pageMedical(doc)
+	case *document.VehicleDocument:
+		page = pageVehicle(doc)
 	}
 
-	fyne.Do(func() {
-		state.startPage.SetStatus(status, explanation, isError)
-		state.startPage.Refresh()
+	savePdfButton := widget.NewButton(t("ui.savePdf"), savePdf(doc))
+	saveXlsxButton := widget.NewButton(t("ui.saveXlsx"), saveXlsx(doc))
+	buttonBarObjects = append(buttonBarObjects, saveXlsxButton, savePdfButton)
 
-		state.documentUiMainContainer.RemoveAll()
+	buttonBar := container.New(layout.NewHBoxLayout(), buttonBarObjects...)
 
-		state.documentUiMainContainer.Hide()
-		state.unknownCardPage.Hide()
-		state.startPage.Show()
-
-		resizeWindowNow(true)
-	})
-}
-
-// Safe to call from any goroutine.
-func setUnknownCardPage(atr string, err error) {
-	if err != nil {
-		logger.Error(err)
+	if page == nil {
+		return container.New(layout.NewVBoxLayout(), buttonBar)
 	}
 
-	status := t("error.unknownCard")
-	copyLabel := t("error.unknownCard.copyAtr")
-
-	fyne.Do(func() {
-		state.unknownCardPage.SetContent(status, atr, copyLabel)
-		state.unknownCardPage.Refresh()
-
-		state.documentUiMainContainer.RemoveAll()
-
-		state.documentUiMainContainer.Hide()
-		state.startPage.Hide()
-		state.unknownCardPage.Show()
-
-		resizeWindowNow(true)
-	})
-}
-
-func setStatus(statusId string, err error) {
-	isError := false
-	if err != nil {
-		isError = true
-	}
-
-	if isError {
-		logger.Error(err)
-	} else {
-		logger.Info(translation.EnglishTranslation(statusId))
-	}
-
-	status := t(statusId)
-	fyne.Do(func() {
-		state.statusBar.SetStatus(status, isError)
-		state.statusBar.Refresh()
-	})
+	return container.New(layout.NewVBoxLayout(), page, buttonBar)
 }
 
 func updateMedicalDocHandler(doc *document.MedicalDocument) func() {
 	return func() {
+		// This runs on the Fyne goroutine; do the network call elsewhere so the
+		// UI doesn't freeze while waiting for the response.
 		go func() {
 			err := doc.UpdateValidUntilDateFromRfzo()
 			if err != nil {
@@ -160,8 +88,8 @@ func updateMedicalDocHandler(doc *document.MedicalDocument) func() {
 				return
 			}
 
-			setStatus("ui.updateSuccessful", nil)
-			setUI(doc)
+			state.shell.SetStatus("ui.updateSuccessful", nil)
+			showDocument(doc)
 		}()
 	}
 }
@@ -179,73 +107,7 @@ func copyToClipboard(str string) bool {
 	label := t("ui.contentCopied")
 
 	clipboard.SetContent(str)
-	setTimedStatus(label)
+	state.shell.SetTimedStatus(label)
 
 	return true
-}
-
-// Safe to call from any goroutine.
-func setTimedStatus(label string) {
-	showTimedStatus(label)
-}
-
-// Safe to call from any goroutine.
-func setTimedStatusError(labelKey string, err error) {
-	if err == nil {
-		return
-	}
-
-	logger.Error(err)
-
-	showTimedStatus(t(labelKey))
-}
-
-func showTimedStatus(label string) {
-	fyne.Do(func() {
-		state.statusBar.SetStatus(label, false)
-		state.statusBar.Refresh()
-	})
-
-	time.AfterFunc(2*time.Second, func() {
-		// Compare and clear on the Fyne goroutine so the check and the update
-		// are atomic with respect to other status changes.
-		fyne.Do(func() {
-			if state.statusBar.GetStatus() == label {
-				state.statusBar.SetStatus("", false)
-				state.statusBar.Refresh()
-			}
-		})
-	})
-}
-
-// showDocumentUI must be called from the Fyne goroutine
-func showDocumentUI() {
-	state.mainContainer.RemoveAll()
-	state.mainContainer.Add(state.documentUi)
-}
-
-// Safe to call from any goroutine.
-func resizeWindow(keepCurrentSize bool) {
-	fyne.Do(func() {
-		resizeWindowNow(keepCurrentSize)
-	})
-}
-
-// resizeWindowNow must be called from the Fyne goroutine.
-func resizeWindowNow(keepCurrentSize bool) {
-	minSize := state.documentUi.MinSize()
-
-	if keepCurrentSize {
-		currentSize := state.mainContainer.Size()
-
-		if currentSize.Height > minSize.Height {
-			minSize.Height = currentSize.Height
-		}
-
-		if currentSize.Width > minSize.Width {
-			minSize.Width = currentSize.Width
-		}
-	}
-
-	state.window.Resize(minSize)
 }

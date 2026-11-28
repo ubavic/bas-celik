@@ -6,38 +6,33 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 	"github.com/ubavic/bas-celik/v2/card"
 	"github.com/ubavic/bas-celik/v2/internal/gui/celiktheme"
 	"github.com/ubavic/bas-celik/v2/internal/gui/translation"
-	"github.com/ubavic/bas-celik/v2/internal/gui/widgets"
 )
 
 type State struct {
-	version                 string
-	mu                      sync.Mutex
-	app                     fyne.App
-	window                  fyne.Window
-	mainContainer           *fyne.Container
-	documentUi              *fyne.Container
-	cryptoUiContainer       *fyne.Container
-	cryptoUi                *fyne.Container
-	startPage               *widgets.StartPage
-	unknownCardPage         *widgets.UnknownCardPage
-	documentUiMainContainer *fyne.Container
-	toolbar                 *widgets.Toolbar
-	statusBar               *widgets.StatusBar
-	cardDocument            card.CardDocument
-	selectedCert            int
-	certs                   []x509.Certificate
-	certsSelectorButtons    []*widget.Button
-	autoSaveMode            AutoSaveMode
-	autoSaveLocation        string
-	runInBackground         bool
-	pdfCyrillicLabels       bool
+	version string
+	mu      sync.Mutex
+	app     fyne.App
+	window  fyne.Window
+	shell   *Shell
+
+	// documentPage is the page that shows the loaded document. It is only
+	// accessed from the Fyne goroutine.
+	documentPage fyne.CanvasObject
+
+	cryptoUi             *fyne.Container
+	cardDocument         card.CardDocument
+	selectedCert         int
+	certs                []x509.Certificate
+	certsSelectorButtons []*widget.Button
+	autoSaveMode         AutoSaveMode
+	autoSaveLocation     string
+	runInBackground      bool
+	pdfCyrillicLabels    bool
 }
 
 var state State
@@ -53,44 +48,33 @@ func StartGui(version string) {
 
 	translation.SetLanguage(preferences.IntWithFallback(languagePreferenceKey, 0))
 
-	statusBar := widgets.NewStatusBar()
-
-	cryptoContainer := container.New(layout.NewVBoxLayout())
-	mainPage := container.New(layout.NewVBoxLayout())
-
-	startPage := widgets.NewStartPage()
-	startPage.SetStatus("", "", false)
-
-	unknownCardPage := widgets.NewUnknownCardPage()
-	unknownCardPage.Hide()
-
-	mainContainer := container.New(layout.NewPaddedLayout())
-	win.SetContent(mainContainer)
-
 	runInBackground := preferences.BoolWithFallback(runInBackgroundKey, false)
 
 	state = State{
-		app:                     app,
-		window:                  win,
-		version:                 version,
-		mainContainer:           mainContainer,
-		cryptoUiContainer:       cryptoContainer,
-		documentUiMainContainer: mainPage,
-		startPage:               startPage,
-		unknownCardPage:         unknownCardPage,
-		statusBar:               statusBar,
-		autoSaveMode:            AutoSaveMode(preferences.Int(autoSavePdfKey)),
-		autoSaveLocation:        preferences.String(autoSaveLocationKey),
-		runInBackground:         runInBackground,
-		pdfCyrillicLabels:       preferences.Int(pdfScriptPreferenceKey) == 1,
+		app:               app,
+		window:            win,
+		version:           version,
+		autoSaveMode:      AutoSaveMode(preferences.Int(autoSavePdfKey)),
+		autoSaveLocation:  preferences.String(autoSaveLocationKey),
+		runInBackground:   runInBackground,
+		pdfCyrillicLabels: preferences.Int(pdfScriptPreferenceKey) == 1,
 	}
 
 	mode := preferences.IntWithFallback(modePreferenceKey, 0)
 
-	showSettings := showSetupBox()
+	var startMode func()
+	var shellLayout ShellLayout
 
-	toolbar := widgets.NewToolbar(showSettings, mode == 0)
-	state.toolbar = toolbar
+	switch mode {
+	case 1:
+		startMode, shellLayout = startSmartboxUI, LayoutFull
+	case 2:
+		startMode, shellLayout = startXmlSigningUI, LayoutFull
+	default:
+		startMode, shellLayout = startCardReaderUI, LayoutCentered
+	}
+
+	state.shell = NewShell(win, shellLayout, mode == 0, showSetupBox())
 
 	if runInBackground {
 		setupTray()
@@ -98,14 +82,7 @@ func StartGui(version string) {
 
 	checkVersionOnStartup()
 
-	switch mode {
-	case 1:
-		startSmartboxUI()
-	case 2:
-		startXmlSigningUI()
-	default:
-		startCardReaderUI()
-	}
+	startMode()
 }
 
 func setupTray() {

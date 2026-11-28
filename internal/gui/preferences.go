@@ -230,15 +230,15 @@ func showSetupBox() func() {
 
 		saveButton := widget.NewButton(t("preference.save"), func() {
 			if save() {
-				showDocumentUI()
-				setTimedStatus(t("preference.saved"))
+				state.shell.CloseSettings()
+				state.shell.SetTimedStatus(t("preference.saved"))
 			}
 		})
 		saveButton.Importance = widget.HighImportance
 
 		cancelButton := widget.NewButton(t("preference.exit"), func() {
-			showDocumentUI()
-			setTimedStatus("")
+			state.shell.CloseSettings()
+			state.shell.SetTimedStatus("")
 		})
 
 		buttonRow := container.New(layout.NewHBoxLayout(),
@@ -253,8 +253,7 @@ func showSetupBox() func() {
 			spacer,
 			buttonRow)
 
-		state.mainContainer.RemoveAll()
-		state.mainContainer.Add(content)
+		state.shell.ShowSettings(content)
 	}
 }
 

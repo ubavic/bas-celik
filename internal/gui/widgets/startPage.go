@@ -44,7 +44,7 @@ func (sb *StartPage) CreateRenderer() fyne.WidgetRenderer {
 	statusText.TextSize = 16
 	statusText.Color = theme.Color(theme.ColorNameError)
 
-	explanationText := canvas.NewText(sb.status, theme.Color(theme.ColorNameForeground))
+	explanationText := canvas.NewText(sb.explanation, theme.Color(theme.ColorNameForeground))
 	explanationText.TextSize = 12
 	explanationText.Color = theme.Color(theme.ColorNameForeground)
 

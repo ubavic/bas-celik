@@ -18,18 +18,13 @@ func connectToCard(selectedReader string, ctx *scard.Context) {
 	state.selectedCert = -1
 	state.mu.Unlock()
 
-	fyne.Do(func() {
-		state.cryptoUiContainer.Hide()
-		state.cryptoUiContainer.RemoveAll()
-	})
-
 	readers, _ := ctx.ListReaders()
 	if selectedReader == "" || len(readers) == 0 {
-		setStartPage("error.noReader", t("error.noReaderExplanation"), nil)
+		state.shell.ShowStart("error.noReader", t("error.noReaderExplanation"), nil)
 		return
 	}
 
-	setStartPage("poller.connectingReader", "", nil)
+	state.shell.ShowStart("poller.connectingReader", "", nil)
 
 	sCard, err := ctx.Connect(selectedReader, scard.ShareShared, scard.ProtocolAny)
 	if err == nil {
@@ -41,7 +36,7 @@ func connectToCard(selectedReader string, ctx *scard.Context) {
 		}
 	}
 
-	setStartPage(
+	state.shell.ShowStart(
 		"error.readingCard",
 		t("error.isCardPresent"),
 		fmt.Errorf("connecting reader %s: %w", selectedReader, err))
@@ -50,7 +45,7 @@ func connectToCard(selectedReader string, ctx *scard.Context) {
 func tryToProcessCard(sCard *scard.Card) bool {
 	loaded := false
 
-	setStartPage("poller.readingFromCard", "", nil)
+	state.shell.ShowStart("poller.readingFromCard", "", nil)
 
 	cardDoc, err := card.DetectCardDocument(sCard)
 	if cardDoc != nil {
@@ -59,9 +54,9 @@ func tryToProcessCard(sCard *scard.Card) bool {
 
 	if err != nil {
 		if err == card.ErrUnknownCard && cardDoc != nil {
-			setUnknownCardPage(cardDoc.Atr().String(), fmt.Errorf("reading from card: %w", err))
+			state.shell.ShowUnknownCard(cardDoc.Atr().String(), fmt.Errorf("reading from card: %w", err))
 		} else {
-			setStartPage(
+			state.shell.ShowStart(
 				"error.readingCard",
 				"",
 				fmt.Errorf("reading from card: %w", err))
@@ -73,13 +68,13 @@ func tryToProcessCard(sCard *scard.Card) bool {
 
 		doc, err := initCardAndReadDoc(cardDoc)
 		if err != nil {
-			setStartPage(
+			state.shell.ShowStart(
 				"error.readingCard",
 				"",
 				fmt.Errorf("reading from card: %w", err))
 		} else {
-			setStatus("poller.documentRead", nil)
-			setUI(doc)
+			state.shell.SetStatus("poller.documentRead", nil)
+			showDocument(doc)
 			loaded = true
 		}
 

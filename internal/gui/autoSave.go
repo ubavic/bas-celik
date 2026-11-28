@@ -34,18 +34,18 @@ func autoSave(doc document.Document) {
 
 	fileInfo, err := os.Stat(state.autoSaveLocation)
 	if err != nil {
-		setTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: stating directory: %w", err))
+		state.shell.SetTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: stating directory: %w", err))
 		return
 	}
 
 	if !fileInfo.IsDir() {
-		setTimedStatusError("autoSave.error.nonDirectory", fmt.Errorf("location '%s' is not directory", state.autoSaveLocation))
+		state.shell.SetTimedStatusError("autoSave.error.nonDirectory", fmt.Errorf("location '%s' is not directory", state.autoSaveLocation))
 		return
 	}
 
 	pdf, name, err := doc.BuildPdf()
 	if err != nil {
-		setTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: building pdf: %w", err))
+		state.shell.SetTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: building pdf: %w", err))
 		return
 	}
 
@@ -53,19 +53,19 @@ func autoSave(doc document.Document) {
 
 	err = os.WriteFile(pdfPath, pdf, 0600)
 	if err != nil {
-		setTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: saving data: %w", err))
+		state.shell.SetTimedStatusError("autoSave.error.general", fmt.Errorf("autosave: saving data: %w", err))
 		return
 	}
 
 	if state.autoSaveMode == 2 {
 		err = openFile(pdfPath)
 		if err != nil {
-			setTimedStatusError("autoSave.error.fileOpen", fmt.Errorf("autosave: opening saved file: %w", err))
+			state.shell.SetTimedStatusError("autoSave.error.fileOpen", fmt.Errorf("autosave: opening saved file: %w", err))
 			return
 		}
 	}
 
-	setTimedStatus(t("autoSave.done"))
+	state.shell.SetTimedStatus(t("autoSave.done"))
 }
 
 func openFile(filePath string) error {
