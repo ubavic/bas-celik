@@ -2,6 +2,7 @@ package document
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 
 const rfzoServiceUrl = "https://rfzo.rs/api_overa.php"
 const rfzoPageUrl = "https://rfzo.rs/proveraUplateDoprinosa2.php"
+
+var rfzoClient = &http.Client{Timeout: 2 * time.Second}
 
 // Card number doesn't have exactly 11 digits.
 var ErrInvalidCardNo = errors.New("invalid card number length")
@@ -284,7 +287,7 @@ func (doc *MedicalDocument) formatFilename() string {
 	return strings.ToLower(doc.GivenNameLatin + "_" + doc.FamilyNameLatin)
 }
 
-func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo() error {
+func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo(ctx context.Context) error {
 	if len([]rune(doc.CardId)) != 11 {
 		return ErrInvalidCardNo
 	}
@@ -293,21 +296,21 @@ func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo() error {
 		return ErrInvalidInsuranceNo
 	}
 
-	apiKey, err := fetchRfzoApiKey()
+	apiKey, err := fetchRfzoApiKey(ctx)
 	if err != nil {
 		return fmt.Errorf("fetching api key: %w", err)
 	}
 
 	query := url.Values{"bzk": {doc.CardId}, "lbo": {doc.InsurantNumber}}
 
-	req, err := http.NewRequest(http.MethodGet, rfzoServiceUrl+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rfzoServiceUrl+"?"+query.Encode(), nil)
 	if err != nil {
 		return fmt.Errorf("creating request: %w", err)
 	}
 
 	req.Header.Set("X-API-Secret", apiKey)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := rfzoClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("requesting: %w", err)
 	}
@@ -354,8 +357,13 @@ var rfzoApiKeyRegex = regexp.MustCompile(`['"]X-API-Secret['"]\s*:\s*['"]([^'"]+
 
 // The key is not documented anywhere; the check page passes it to the
 // API from its inline JavaScript, so take it from there.
-func fetchRfzoApiKey() (string, error) {
-	resp, err := http.Get(rfzoPageUrl)
+func fetchRfzoApiKey(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rfzoPageUrl, nil)
+	if err != nil {
+		return "", fmt.Errorf("creating page request: %w", err)
+	}
+
+	resp, err := rfzoClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("requesting page: %w", err)
 	}

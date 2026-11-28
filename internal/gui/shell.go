@@ -180,7 +180,6 @@ func (s *Shell) SetStatusText(text string, isError bool) {
 	})
 }
 
-// SetTimedStatus shows label in the status bar for a couple of seconds.
 func (s *Shell) SetTimedStatus(label string) {
 	s.SetStatusText(label, false)
 

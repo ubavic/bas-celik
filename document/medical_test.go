@@ -1,6 +1,8 @@
 package document_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/ubavic/bas-celik/v2/document"
@@ -143,16 +145,44 @@ func Test_BuildPdfMedical(t *testing.T) {
 }
 
 func Test_GetExpiryDateFromRfzo(t *testing.T) {
-	err := documentMedical1.UpdateValidUntilDateFromRfzo()
+	err := documentMedical1.UpdateValidUntilDateFromRfzo(t.Context())
 	if err != document.ErrInvalidCardNo {
 		t.Errorf("Expected the InvalidCardNo error but got %v", err)
 	}
 
-	err = documentMedical2.UpdateValidUntilDateFromRfzo()
+	err = documentMedical2.UpdateValidUntilDateFromRfzo(t.Context())
 	if err != document.ErrInvalidInsuranceNo {
 		t.Errorf("Expected the InvalidInsuranceNo error but got %v", err)
 	}
 
+}
+
+func Test_GetExpiryDateFromRfzoStopsWhenContextIsDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	doc := document.MedicalDocument{
+		CardId:         "12345678901",
+		InsurantNumber: "12345678901",
+		ValidUntil:     "01.01.2020.",
+	}
+
+	// A request that is cancelled before it starts fails at once, without
+	// reaching the network.
+	err := doc.UpdateValidUntilDateFromRfzo(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Expected the Canceled error but got %v", err)
+	}
+
+	if doc.ValidUntil != "01.01.2020." {
+		t.Errorf("A failed update changed the date to %q", doc.ValidUntil)
+	}
+
+	// The validation of the numbers comes before anything else.
+	err = documentMedical1.UpdateValidUntilDateFromRfzo(ctx)
+	if err != document.ErrInvalidCardNo {
+		t.Errorf("Expected the InvalidCardNo error but got %v", err)
+	}
 }
 
 func Test_parseDateFromRfzoResponse(t *testing.T) {

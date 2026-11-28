@@ -19,16 +19,17 @@ const (
 	AutoSaveSaveAndOpen
 )
 
+// autoSaveConfigured reports whether autoSave saves anything at all.
+func autoSaveConfigured() bool {
+	return state.autoSaveMode > 0 && state.autoSaveMode <= 2 && state.autoSaveLocation != ""
+}
+
 func autoSave(doc document.Document) {
 	if doc == nil {
 		return
 	}
 
-	if state.autoSaveMode <= 0 || state.autoSaveMode > 2 {
-		return
-	}
-
-	if state.autoSaveLocation == "" {
+	if !autoSaveConfigured() {
 		return
 	}
 

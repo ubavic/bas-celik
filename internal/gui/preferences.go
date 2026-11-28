@@ -25,6 +25,7 @@ const languagePreferenceKey = "language"
 const pdfScriptPreferenceKey = "pdf-labels-script"
 const autoSavePdfKey = "auto-save-pdf"
 const autoSaveLocationKey = "auto-save-location"
+const autoRetrieveInsuranceDateKey = "auto-retrieve-insurance-date"
 
 const runInBackgroundKey = "run-in-background"
 const checkVersionOnStartupKey = "check-version-on-startup"
@@ -78,6 +79,10 @@ func showSetupBox() func() {
 		autoSaveLocationEntry := widget.NewEntry()
 		autoSaveLocationEntry.SetText(autoSaveLocation)
 		autoSaveLocationEntry.SetPlaceHolder(t("preference.placeholder.directoryPath"))
+
+		autoRetrieveInsuranceDate := preferences.BoolWithFallback(autoRetrieveInsuranceDateKey, false)
+		autoRetrieveInsuranceDateCheck := widget.NewCheck("", func(b bool) {})
+		autoRetrieveInsuranceDateCheck.SetChecked(autoRetrieveInsuranceDate)
 
 		runInBackground := preferences.BoolWithFallback(runInBackgroundKey, false)
 		runInBackgroundCheck := widget.NewCheck("", func(b bool) {})
@@ -140,6 +145,7 @@ func showSetupBox() func() {
 			preferences.SetInt(pdfScriptPreferenceKey, pdfScriptSelect.SelectedIndex())
 			preferences.SetInt(autoSavePdfKey, autoSavePdfSelect.SelectedIndex())
 			preferences.SetString(autoSaveLocationKey, autoSaveLocationEntry.Text)
+			preferences.SetBool(autoRetrieveInsuranceDateKey, autoRetrieveInsuranceDateCheck.Checked)
 			preferences.SetBool(runInBackgroundKey, runInBackgroundCheck.Checked)
 			preferences.SetBool(checkVersionOnStartupKey, checkVersionOnStartupCheck.Checked)
 
@@ -183,7 +189,9 @@ func showSetupBox() func() {
 			widget.NewLabel(t("preference.autoSave")),
 			autoSavePdfSelect,
 			widget.NewLabel(t("preference.autoSaveLocation")),
-			autoSaveLocationEntry)
+			autoSaveLocationEntry,
+			widget.NewLabel(t("preference.autoRetrieveInsuranceDate")),
+			autoRetrieveInsuranceDateCheck)
 
 		rows2 := container.New(layout.NewFormLayout(),
 			spacer,

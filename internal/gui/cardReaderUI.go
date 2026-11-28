@@ -1,18 +1,16 @@
 package gui
 
 import (
-	"fmt"
+	"context"
 	"runtime"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 	"github.com/ubavic/bas-celik/v2/document"
 	"github.com/ubavic/bas-celik/v2/internal/gui/reader"
 	"github.com/ubavic/bas-celik/v2/internal/gui/widgets"
-	"github.com/ubavic/bas-celik/v2/internal/logger"
 )
 
 func startCardReaderUI() {
@@ -33,20 +31,19 @@ func startCardReaderUI() {
 	state.window.ShowAndRun()
 }
 
-// showDocument shows the page for doc. Safe to call from any goroutine.
-func showDocument(doc document.Document) {
+func showDocument(ctx context.Context, doc document.Document) {
 	state.shell.ShowBuilt(func() fyne.CanvasObject {
-		page := documentPage(doc)
-		state.documentPage = page
-
-		return page
+		return documentPage(ctx, doc, !state.autoRetrieveInsuranceDate)
 	}, FitContent)
 }
 
-// documentPage builds the page that shows doc: the document itself above a
-// button bar with the status bar and the save buttons. It must run on the Fyne
-// goroutine.
-func documentPage(doc document.Document) *fyne.Container {
+func refreshDocument(ctx context.Context, doc document.Document, manualUpdate bool) {
+	state.shell.ShowBuilt(func() fyne.CanvasObject {
+		return documentPage(ctx, doc, manualUpdate)
+	}, KeepSize)
+}
+
+func documentPage(ctx context.Context, doc document.Document, insuranceDateManualUpdate bool) *fyne.Container {
 	var page *fyne.Container
 	buttonBarObjects := []fyne.CanvasObject{state.shell.StatusBar(), layout.NewSpacer()}
 
@@ -54,9 +51,12 @@ func documentPage(doc document.Document) *fyne.Container {
 	case *document.IdDocument:
 		page = pageID(doc)
 	case *document.MedicalDocument:
-		updateButton := widget.NewButton(t("ui.update"), updateMedicalDocHandler(doc))
-		buttonBarObjects = append(buttonBarObjects, updateButton)
-		page = pageMedical(doc)
+		if insuranceDateManualUpdate {
+			updateButton := widget.NewButton(t("ui.update"), updateMedicalDocHandler(ctx, doc))
+			buttonBarObjects = append(buttonBarObjects, updateButton)
+		}
+
+		page = pageMedical(doc, insuranceDateManualUpdate)
 	case *document.VehicleDocument:
 		page = pageVehicle(doc)
 	}
@@ -67,31 +67,16 @@ func documentPage(doc document.Document) *fyne.Container {
 
 	buttonBar := container.New(layout.NewHBoxLayout(), buttonBarObjects...)
 
+	var result *fyne.Container
 	if page == nil {
-		return container.New(layout.NewVBoxLayout(), buttonBar)
+		result = container.New(layout.NewVBoxLayout(), buttonBar)
+	} else {
+		result = container.New(layout.NewVBoxLayout(), page, buttonBar)
 	}
 
-	return container.New(layout.NewVBoxLayout(), page, buttonBar)
-}
+	state.documentPage = result
 
-func updateMedicalDocHandler(doc *document.MedicalDocument) func() {
-	return func() {
-		// This runs on the Fyne goroutine; do the network call elsewhere so the
-		// UI doesn't freeze while waiting for the response.
-		go func() {
-			err := doc.UpdateValidUntilDateFromRfzo()
-			if err != nil {
-				logger.Error(fmt.Errorf("updating medical information: %w", err))
-				fyne.Do(func() {
-					dialog.ShowInformation(t("error.error"), t("error.dataUpdate"), state.window)
-				})
-				return
-			}
-
-			state.shell.SetStatus("ui.updateSuccessful", nil)
-			showDocument(doc)
-		}()
-	}
+	return result
 }
 
 func copyToClipboard(str string) bool {

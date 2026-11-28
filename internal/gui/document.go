@@ -75,7 +75,7 @@ func pageID(doc *document.IdDocument) *fyne.Container {
 	return container.New(layout.NewHBoxLayout(), colLeft, &widget.Separator{}, colRight)
 }
 
-func pageMedical(doc *document.MedicalDocument) *fyne.Container {
+func pageMedical(doc *document.MedicalDocument, showDateNote bool) *fyne.Container {
 	nameF := widgets.NewField(t("medical.fullName"), doc.GetFullName(), 350)
 	genderF := widgets.NewField(t("medical.gender"), doc.Gender, 170)
 	birthDateF := widgets.NewField(t("medical.dateOfBirth"), doc.DateOfBirth, 170)
@@ -151,10 +151,16 @@ func pageMedical(doc *document.MedicalDocument) *fyne.Container {
 
 	colRight := container.New(layout.NewVBoxLayout(), carrierGroup, cardGroup, taxpayerGroup)
 
+	columns := container.New(layout.NewHBoxLayout(), colLeft, colRight)
+
+	if !showDateNote {
+		return container.New(layout.NewVBoxLayout(), columns)
+	}
+
 	note := widget.NewLabel(t("medical.dateNote"))
 	note.Wrapping = fyne.TextWrapWord
 
-	return container.New(layout.NewVBoxLayout(), container.New(layout.NewHBoxLayout(), colLeft, colRight), note)
+	return container.New(layout.NewVBoxLayout(), columns, note)
 }
 
 func pageVehicle(doc *document.VehicleDocument) *fyne.Container {

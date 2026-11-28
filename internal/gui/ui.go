@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"crypto/x509"
 	"sync"
 
@@ -24,6 +25,8 @@ type State struct {
 	// accessed from the Fyne goroutine.
 	documentPage fyne.CanvasObject
 
+	endCardSession context.CancelFunc
+
 	cryptoUi             *fyne.Container
 	cardDocument         card.CardDocument
 	selectedCert         int
@@ -33,6 +36,8 @@ type State struct {
 	autoSaveLocation     string
 	runInBackground      bool
 	pdfCyrillicLabels    bool
+
+	autoRetrieveInsuranceDate bool
 }
 
 var state State
@@ -58,6 +63,8 @@ func StartGui(version string) {
 		autoSaveLocation:  preferences.String(autoSaveLocationKey),
 		runInBackground:   runInBackground,
 		pdfCyrillicLabels: preferences.Int(pdfScriptPreferenceKey) == 1,
+
+		autoRetrieveInsuranceDate: preferences.BoolWithFallback(autoRetrieveInsuranceDateKey, false),
 	}
 
 	mode := preferences.IntWithFallback(modePreferenceKey, 0)

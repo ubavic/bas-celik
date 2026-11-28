@@ -88,6 +88,7 @@
   "preference.autoSave.save": "Сохранить",
   "preference.autoSave.saveAndOpen": "Сохранить и открыть",
   "preference.autoSaveLocation": "Папка автосохранения",
+  "preference.autoRetrieveInsuranceDate": "Автоматически получать срок действия страховки",
   "preference.exit": "Выход",
   "preference.e-documents": "Электронные документы",
   "preference.general": "Общие",

@@ -88,6 +88,7 @@
   "preference.autoSave.save": "Sačuvaj",
   "preference.autoSave.saveAndOpen": "Sačuvaj i otvori",
   "preference.autoSaveLocation": "Lokacija a. čuvanja",
+  "preference.autoRetrieveInsuranceDate": "Automatski preuzmi datum overe",
   "preference.e-documents": "Elektronska dokumenta",
   "preference.exit": "Izađi",
   "preference.general": "Opšte",

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 
 	"fyne.io/fyne/v2"
@@ -10,12 +11,37 @@ import (
 	"github.com/ubavic/bas-celik/v2/internal/logger"
 )
 
+func startCardSessionLocked() context.Context {
+	if state.endCardSession != nil {
+		state.endCardSession()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	state.endCardSession = cancel
+
+	return ctx
+}
+
+func ifCurrentCard(ctx context.Context, update func()) bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	if ctx.Err() != nil {
+		return false
+	}
+
+	update()
+
+	return true
+}
+
 func connectToCard(selectedReader string, ctx *scard.Context) {
 	state.mu.Lock()
 	state.cardDocument = nil
 	state.cryptoUi = nil
 	state.certs = nil
 	state.selectedCert = -1
+	cardCtx := startCardSessionLocked()
 	state.mu.Unlock()
 
 	readers, _ := ctx.ListReaders()
@@ -30,7 +56,7 @@ func connectToCard(selectedReader string, ctx *scard.Context) {
 	if err == nil {
 		err = sCard.BeginTransaction()
 		if err == nil {
-			tryToProcessCard(sCard)
+			tryToProcessCard(cardCtx, sCard)
 			sCard.EndTransaction(scard.LeaveCard)
 			return
 		}
@@ -42,7 +68,7 @@ func connectToCard(selectedReader string, ctx *scard.Context) {
 		fmt.Errorf("connecting reader %s: %w", selectedReader, err))
 }
 
-func tryToProcessCard(sCard *scard.Card) bool {
+func tryToProcessCard(cardCtx context.Context, sCard *scard.Card) bool {
 	loaded := false
 
 	state.shell.ShowStart("poller.readingFromCard", "", nil)
@@ -74,11 +100,11 @@ func tryToProcessCard(sCard *scard.Card) bool {
 				fmt.Errorf("reading from card: %w", err))
 		} else {
 			state.shell.SetStatus("poller.documentRead", nil)
-			showDocument(doc)
+			showDocument(cardCtx, doc)
 			loaded = true
 		}
 
-		go autoSave(doc)
+		go finishReading(cardCtx, doc)
 
 		showWindowFromTray()
 	}

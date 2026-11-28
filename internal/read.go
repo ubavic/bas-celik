@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -91,7 +92,7 @@ func readAndSave(cfg LaunchConfig) error {
 	switch doc := doc.(type) {
 	case *document.MedicalDocument:
 		if cfg.GetValidUntilFromRfzo {
-			err := doc.UpdateValidUntilDateFromRfzo()
+			err := doc.UpdateValidUntilDateFromRfzo(context.Background())
 			if err != nil {
 				return fmt.Errorf("updating `ValidUntil` date: %w", err)
 			}

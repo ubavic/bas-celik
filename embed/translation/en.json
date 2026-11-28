@@ -88,6 +88,7 @@
   "preference.autoSave.save": "Save",
   "preference.autoSave.saveAndOpen": "Save and open",
   "preference.autoSaveLocation": "Autosave location",
+  "preference.autoRetrieveInsuranceDate": "Retrieve insurance date automatically",
   "preference.e-documents": "E-documents",
   "preference.exit": "Exit",
   "preference.general": "General",

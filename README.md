@@ -34,6 +34,8 @@ Baš Čelik može da emulira aplikaciju Smartbox koja se koristi za prijavu na p
 
 Podatak o trajanju zdravstvenog osiguranja (*overena do*), ne zapisuje se na knjižicu prilikom overe. Zvanična RFZO aplikacija preuzima ovaj podatak sa web servisa, i zbog toga je ista funkcionalnost implementirana i u Baš Čeliku. Pritiskom na dugme *Ažuriraj*, preuzima se podatak o trajanju osiguranja. Pri ovom preuzimanju šalje se LBO broj i broj zdravstvene kartice.
 
+Ako je u podešavanjima (kartica *E-dokumenta*) uključena stavka *Automatski preuzmi datum overe*, podatak se preuzima čim se kartica očita.
+
 ### Podešavanja
 
 Podešavanja se otvaraju sa dugmetom koje se nalazi u gornjem desnom uglu aplikacija. Osim teme i jezika, podešavanja imaju sledeće stavke:
@@ -41,6 +43,7 @@ Podešavanja se otvaraju sa dugmetom koje se nalazi u gornjem desnom uglu aplika
 + **Pismo PDF-a** određuje pismo labela u PDF-u lične karte.
 + **Automatsko čuvanje** omogućuje da se PDF dokument automatski sačuva (i otvori u podrazumevanom PDF pregledniku) pri očitavanju kartice.
 + **Lokacija a. čuvanja** označava putanju do postojećeg foldera gde će se PDF dokumenti sačuvati. Mora biti popunjeno da bi automatsko čuvanje radilo.
++ **Automatski preuzmi datum overe** ako je aktivirano, datum overe zdravstvene knjižice se preuzima sa RFZO portala čim se kartica očita (pogledati *Podaci o overi zdravstvene knjižice*). Podrazumevano je isključeno.
 + **Pokreni i u pozadini** ako je aktivirano, BašČelik će biti pokrenut kroz system tray.
 
 U okviru podešavanja se može aktivirati i SmartBox mod, kao podesiti putanje ka PKCS#11 modulima.
