@@ -3,6 +3,7 @@ package reader
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ebfe/scard"
@@ -17,10 +18,20 @@ type ReaderPoller struct {
 	readerListerContext *scard.Context
 	singleReaderContext *scard.Context
 	readerLister        ReaderLister
-	currentReader       string
-	readers             []string
+	readers             []string // only accessed from the pollReaders goroutine
 	readerPollerStarted atomic.Bool
 	onCardEvent         func(string, *scard.Context)
+
+	// selectMu serializes reader selection (SetReader and the reader list
+	// handling in pollReaders) and every onCardEvent call made after startup, so
+	// two card reads can never overlap. It is held while a card is being read,
+	// which can take seconds: never lock it from the Fyne goroutine.
+	selectMu sync.Mutex
+
+	// mu guards currentReader. It is only held for the duration of a read or a
+	// write, so it is safe to lock from any goroutine, including Fyne's.
+	mu            sync.Mutex
+	currentReader string
 }
 
 type ReaderLister interface {
@@ -64,6 +75,20 @@ func (rp *ReaderPoller) StartPoller() {
 	go rp.pollReaders()
 }
 
+func (rp *ReaderPoller) getCurrentReader() string {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+
+	return rp.currentReader
+}
+
+func (rp *ReaderPoller) setCurrentReader(reader string) {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+
+	rp.currentReader = reader
+}
+
 func (rp *ReaderPoller) pollReaders() {
 	newReaders, _ := rp.readerListerContext.ListReaders()
 	newReader := ""
@@ -72,8 +97,6 @@ func (rp *ReaderPoller) pollReaders() {
 	}
 
 	rp.readerLister.SetReaders(newReaders, newReader)
-
-	readerToSelect := ""
 
 	for {
 		newReaders, _ = rp.readerListerContext.ListReaders()
@@ -84,19 +107,7 @@ func (rp *ReaderPoller) pollReaders() {
 			logger.Debug("New readers list: " + fmt.Sprintf("%v", newReaders))
 
 			rp.readers = newReaders
-
-			if slices.Contains(rp.readers, rp.currentReader) {
-				readerToSelect = rp.currentReader
-			} else {
-				if len(rp.readers) == 0 {
-					readerToSelect = ""
-				} else {
-					readerToSelect = rp.readers[0]
-				}
-			}
-
-			rp.readerLister.SetReaders(rp.readers, readerToSelect)
-			rp.SetReader(readerToSelect)
+			rp.selectReaderFromList(newReaders)
 		}
 
 		rp.waitForReaderChange(readersCount)
@@ -104,17 +115,58 @@ func (rp *ReaderPoller) pollReaders() {
 	}
 }
 
+// selectReaderFromList publishes the reader list and selects a reader from it:
+// the current one if it is still present, otherwise the first one.
+func (rp *ReaderPoller) selectReaderFromList(readers []string) {
+	rp.selectMu.Lock()
+	defer rp.selectMu.Unlock()
+
+	readerToSelect := ""
+
+	currentReader := rp.getCurrentReader()
+	if slices.Contains(readers, currentReader) {
+		readerToSelect = currentReader
+	} else if len(readers) > 0 {
+		readerToSelect = readers[0]
+	}
+
+	rp.readerLister.SetReaders(readers, readerToSelect)
+	rp.setReaderLocked(readerToSelect)
+}
+
+// SetReader selects newReader and processes the card in it.
 func (rp *ReaderPoller) SetReader(newReader string) {
-	if rp.currentReader == newReader {
+	rp.selectMu.Lock()
+	defer rp.selectMu.Unlock()
+
+	rp.setReaderLocked(newReader)
+}
+
+// setReaderLocked requires rp.selectMu to be held.
+func (rp *ReaderPoller) setReaderLocked(newReader string) {
+	if rp.getCurrentReader() == newReader {
 		return
 	}
 
 	logger.Debug("Setting reader: " + newReader)
 
-	rp.currentReader = newReader
+	rp.setCurrentReader(newReader)
 	CancelReaderPoler()
 	rp.onCardEvent(newReader, rp.singleReaderContext)
 	go rp.readerPoller(newReader)
+}
+
+func (rp *ReaderPoller) handleCardEvent(selectedReader string) bool {
+	rp.selectMu.Lock()
+	defer rp.selectMu.Unlock()
+
+	if rp.getCurrentReader() != selectedReader {
+		return false
+	}
+
+	rp.onCardEvent(selectedReader, rp.singleReaderContext)
+
+	return true
 }
 
 func (rp *ReaderPoller) readerPoller(selectedReader string) {
@@ -145,7 +197,9 @@ func (rp *ReaderPoller) readerPoller(selectedReader string) {
 
 		logger.Debug("Reader poller event 2: " + card.FormatState(states[0].CurrentState))
 
-		rp.onCardEvent(selectedReader, rp.singleReaderContext)
+		if !rp.handleCardEvent(selectedReader) {
+			return
+		}
 	}
 }
 
@@ -159,5 +213,5 @@ func CancelReaderPoler() {
 
 func RestartReaderPoler() {
 	logger.Debug("Restarting reader poller...")
-	go createdPoller.readerPoller(createdPoller.currentReader)
+	go createdPoller.readerPoller(createdPoller.getCurrentReader())
 }
