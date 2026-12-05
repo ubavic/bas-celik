@@ -30,7 +30,7 @@ func (l *loginStep) activate() *fyne.Container {
 
 	if l.pinWarning == nil {
 		l.pinWarning = widget.NewLabel(gWizard.t("xmlSign.pinWarning"))
-		l.pinWarning.Importance = widget.WarningImportance
+		l.pinWarning.Importance = widget.DangerImportance
 	}
 
 	if l.errLabel == nil {
