@@ -156,10 +156,10 @@ func (pm *PkcsModuleSession) OpenSessionAndLogin(pin string, slotId int) error {
 		return fmt.Errorf("invalid slot id: %d", slotId)
 	}
 
+	_ = pm.CloseSession()
+
 	session, err := pm.context.OpenSession(uint(slotId), pkcs11.CKF_SERIAL_SESSION|pkcs11.CKF_RW_SESSION)
 	if err != nil {
-		pm.context.Destroy()
-		pm.context = nil
 		return fmt.Errorf("failed to open PKCS#11 session: %w", err)
 	}
 
@@ -331,13 +331,26 @@ func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]b
 	return sig, nil
 }
 
+// CloseSession logs out and closes the current session, if there is one, and
+// drops everything that was cached from it. It is safe to call repeatedly;
+// calling it without an open session is a no-op.
 func (pm *PkcsModuleSession) CloseSession() error {
 	if pm.context == nil {
 		return ErrNilPkcsContext
 	}
 
-	err1 := pm.context.Logout(pm.session)
-	err2 := pm.context.CloseSession(pm.session)
+	if pm.session == 0 {
+		pm.certs = nil
+		return nil
+	}
+
+	session := pm.session
+
+	pm.session = 0
+	pm.certs = nil
+
+	err1 := pm.context.Logout(session)
+	err2 := pm.context.CloseSession(session)
 
 	return errors.Join(err1, err2)
 }
