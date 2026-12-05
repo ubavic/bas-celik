@@ -79,8 +79,7 @@ func (l *loginStep) complete() *stepError {
 	l.pinEntry.SetText("XXXXXXXX")
 	l.pinEntry.DisableableWidget.Disable()
 
-	gWizard.nextBtn.Disable()
-	gWizard.backBtn.Disable()
+	gWizard.beginBusy()
 	if l.errLabel != nil {
 		l.errLabel.Hide()
 	}
@@ -94,6 +93,8 @@ func (l *loginStep) complete() *stepError {
 			if gWizard == nil {
 				return
 			}
+
+			gWizard.endBusy()
 
 			if failure != nil {
 				logger.Error(failure.cause)

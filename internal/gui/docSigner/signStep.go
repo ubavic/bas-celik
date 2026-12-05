@@ -1,6 +1,7 @@
 package docSigning
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 
@@ -34,22 +35,49 @@ func (s *signStep) activate() *fyne.Container {
 	return s.wrapper
 }
 
-func (s *signStep) openFile() {
+// begin starts signing a file. The whole sequence (choosing the file, signing
+// and saving the result) is one busy period: going Back in between would close
+// the token session that is signing, and leave a dialog for a step that is
+// gone.
+func (s *signStep) begin() {
 	s.signBtn.Disable()
+	gWizard.beginBusy()
+}
+
+// finish ends the busy period, however the sequence ended.
+func (s *signStep) finish() {
+	s.signBtn.Enable()
+
+	if gWizard == nil {
+		return
+	}
+
+	gWizard.endBusy()
+	gWizard.backBtn.Enable()
+}
+
+// fail reports the error and ends the busy period.
+func (s *signStep) fail(err error) {
+	if gWizard != nil && gWizard.onStatusMsg != nil {
+		gWizard.onStatusMsg(gWizard.t("xmlSign.signError") + ": " + err.Error())
+	}
+
+	s.finish()
+}
+
+func (s *signStep) openFile() {
+	s.begin()
 
 	fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 		if err != nil || reader == nil {
-			s.signBtn.Enable()
+			s.finish()
 			return
 		}
 		defer reader.Close()
 
 		data, readErr := io.ReadAll(reader)
 		if readErr != nil {
-			if gWizard.onStatusMsg != nil {
-				gWizard.onStatusMsg(gWizard.t("xmlSign.signError") + ": " + readErr.Error())
-			}
-			s.signBtn.Enable()
+			s.fail(readErr)
 			return
 		}
 
@@ -62,6 +90,11 @@ func (s *signStep) openFile() {
 
 func (s *signStep) signAsync(xmlBytes []byte, xmlFileName string) {
 	certIdx := gWizard.selectedCertIdx
+	if certIdx < 0 || certIdx >= len(gWizard.certs) {
+		s.fail(errors.New("no certificate selected"))
+		return
+	}
+
 	cert := gWizard.certs[certIdx]
 	signer := &pkcs11Signer{
 		session: gWizard.session,
@@ -72,13 +105,15 @@ func (s *signStep) signAsync(xmlBytes []byte, xmlFileName string) {
 	go func() {
 		result, err := xmlsign.SignXMLBytes(xmlBytes, signer, cert.Certificate)
 		fyne.Do(func() {
-			if err != nil {
-				if gWizard.onStatusMsg != nil {
-					gWizard.onStatusMsg(gWizard.t("xmlSign.signError") + ": " + err.Error())
-				}
-				s.signBtn.Enable()
+			if gWizard == nil {
 				return
 			}
+
+			if err != nil {
+				s.fail(err)
+				return
+			}
+
 			s.saveFile(result, xmlFileName)
 		})
 	}()
@@ -86,7 +121,7 @@ func (s *signStep) signAsync(xmlBytes []byte, xmlFileName string) {
 
 func (s *signStep) saveFile(signedXML, xmlFileName string) {
 	fd := dialog.NewFileSave(func(writer fyne.URIWriteCloser, err error) {
-		defer s.signBtn.Enable()
+		defer s.finish()
 
 		if err != nil || writer == nil {
 			return

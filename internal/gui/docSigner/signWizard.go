@@ -38,6 +38,10 @@ type SignWizard struct {
 	t      func(string, ...any) string
 
 	onStatusMsg func(string)
+
+	// busy is set while an operation that must not be interrupted is in
+	// progress (login, signing). Only touched on the UI goroutine.
+	busy bool
 }
 
 func InitSignWizard(win fyne.Window, translate func(string, ...any) string, loadedVendors []pkcs11.CardVendor, onStatusMsg func(string)) *SignWizard {
@@ -99,6 +103,22 @@ func (w *SignWizard) currentStepIdx() int {
 	return len(w.steps) - 1
 }
 
+// beginBusy marks the start of an operation that the user must not navigate
+// away from: Back and Next are disabled, and goBack and goNext ignore any
+// attempt to use them until endBusy. Navigating away would, for example, close
+// the token session that a signature is being made with.
+func (w *SignWizard) beginBusy() {
+	w.busy = true
+	w.backBtn.Disable()
+	w.nextBtn.Disable()
+}
+
+// endBusy ends the operation. It doesn't touch the buttons: the caller knows
+// what state the step is in now and sets them accordingly.
+func (w *SignWizard) endBusy() {
+	w.busy = false
+}
+
 func (w *SignWizard) isCurrent(step wizardStep) bool {
 	n := len(w.steps)
 	return n > 0 && w.steps[n-1] == step
@@ -131,6 +151,10 @@ func (w *SignWizard) appendStep(step wizardStep) {
 }
 
 func (w *SignWizard) goBack() {
+	if w.busy {
+		return
+	}
+
 	current := w.currentStepIdx()
 	if current <= 0 {
 		return
@@ -198,6 +222,10 @@ func (w *SignWizard) goBack() {
 }
 
 func (w *SignWizard) goNext() {
+	if w.busy {
+		return
+	}
+
 	step := w.steps[w.currentStepIdx()]
 
 	// A non-nil error always means "stay on this step". An empty message is
