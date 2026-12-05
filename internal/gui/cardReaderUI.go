@@ -80,11 +80,11 @@ func documentPage(ctx context.Context, doc document.Document, insuranceDateManua
 }
 
 func copyToClipboard(str string) bool {
-	if state.window == nil {
+	if state.app == nil {
 		return false
 	}
 
-	clipboard := state.window.Clipboard()
+	clipboard := state.app.Clipboard()
 	if clipboard == nil {
 		return false
 	}
