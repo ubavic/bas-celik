@@ -17,7 +17,7 @@ func defaultSessionProvider(vendor pkcs11.CardVendor) (PkcsModuleSession, error)
 	if err != nil {
 		return nil, err
 	}
-	return &ms, nil
+	return ms, nil
 }
 
 func StartServer(modulePaths []pkcs11.ModulePath) (string, []string, error) {

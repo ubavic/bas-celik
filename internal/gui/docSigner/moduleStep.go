@@ -50,7 +50,7 @@ func (m *moduleStep) complete() *stepError {
 		return &stepError{"xmlSign.signError", fmt.Errorf("getting PKCS#11 session: %w", err)}
 	}
 
-	gWizard.session = &session
+	gWizard.session = session
 	m.moduleSelect.DisableableWidget.Disable()
 
 	return nil

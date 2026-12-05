@@ -18,23 +18,40 @@ type NamedCert struct {
 	Certificate *x509.Certificate
 }
 
+// moduleContext is a loaded PKCS#11 module.
+//
+// Modules are initialized without CKF_OS_LOCKING_OK and many of them are not
+// thread-safe, so every call into ctx is made with mu held. This is what
+// serializes the sessions that share a module, e.g. two smartbox sessions of
+// the same vendor, or a slot refresh racing with a signature in the wizard.
+// mu also guards the state of every PkcsModuleSession of the module.
+type moduleContext struct {
+	mu     sync.Mutex
+	ctx    *pkcs11.Ctx
+	closed bool // set by Deinit; ctx must not be used afterwards
+}
+
 // wrapper around pkcs11.SessionHandle
 // caches module certificates
+//
+// A session must be obtained with GetPkcsSession and is safe for concurrent
+// use: its methods are serialized per module.
 type PkcsModuleSession struct {
-	context *pkcs11.Ctx
+	module  *moduleContext
 	session pkcs11.SessionHandle
 	certs   []NamedCert
 }
 
 var gModuleContextsMu sync.Mutex
-var gModuleContexts map[CardVendor]*pkcs11.Ctx
+var gModuleContexts map[CardVendor]*moduleContext
 
 var ErrNilPkcsContext = fmt.Errorf("nil PKCS#11 context")
 var ErrInvalidPkcsSession = fmt.Errorf("invalid PKCS#11 session")
 var ErrNoUsableCertificates = fmt.Errorf("no usable certificates")
+var ErrModuleClosed = fmt.Errorf("PKCS#11 module is closed")
 
 func init() {
-	gModuleContexts = make(map[CardVendor]*pkcs11.Ctx)
+	gModuleContexts = make(map[CardVendor]*moduleContext)
 }
 
 func GetLoadedVendors() []CardVendor {
@@ -42,30 +59,55 @@ func GetLoadedVendors() []CardVendor {
 	defer gModuleContextsMu.Unlock()
 
 	vendors := make([]CardVendor, 0, len(gModuleContexts))
-	for v, ctx := range gModuleContexts {
-		if ctx != nil {
+	for v, m := range gModuleContexts {
+		if m != nil && m.ctx != nil {
 			vendors = append(vendors, v)
 		}
 	}
 	return vendors
 }
 
+// Deinit closes and unloads all modules. It waits for the operations that are
+// in progress; operations started afterwards fail with ErrModuleClosed instead
+// of using the destroyed module. It is safe to call more than once.
 func Deinit() {
 	gModuleContextsMu.Lock()
 	defer gModuleContextsMu.Unlock()
 
-	for _, c := range gModuleContexts {
-		if c == nil {
+	for _, m := range gModuleContexts {
+		if m == nil {
 			continue
 		}
 
-		slots, _ := c.GetSlotList(true)
-		for _, s := range slots {
-			c.CloseAllSessions(s)
+		m.mu.Lock()
+
+		if !m.closed {
+			slots, _ := m.ctx.GetSlotList(true)
+			for _, s := range slots {
+				m.ctx.CloseAllSessions(s)
+			}
+
+			m.ctx.Destroy()
+			m.closed = true
 		}
 
-		c.Destroy()
+		m.mu.Unlock()
 	}
+}
+
+func (pm *PkcsModuleSession) lockModule() (func(), error) {
+	if pm == nil || pm.module == nil || pm.module.ctx == nil {
+		return nil, ErrNilPkcsContext
+	}
+
+	pm.module.mu.Lock()
+
+	if pm.module.closed {
+		pm.module.mu.Unlock()
+		return nil, ErrModuleClosed
+	}
+
+	return pm.module.mu.Unlock, nil
 }
 
 func LoadModules(modulePaths []ModulePath) ([]CardVendor, error) {
@@ -96,33 +138,35 @@ func LoadModules(modulePaths []ModulePath) ([]CardVendor, error) {
 			continue
 		}
 
-		gModuleContexts[mp.Vendor] = pkcsCtx
+		gModuleContexts[mp.Vendor] = &moduleContext{ctx: pkcsCtx}
 		loadedVendors = append(loadedVendors, mp.Vendor)
 	}
 
 	return loadedVendors, errors.Join(errs...)
 }
 
-func GetPkcsSession(vendor CardVendor) (PkcsModuleSession, error) {
+func GetPkcsSession(vendor CardVendor) (*PkcsModuleSession, error) {
 	gModuleContextsMu.Lock()
 	defer gModuleContextsMu.Unlock()
 
-	var ctx *pkcs11.Ctx
-
-	ctx, ok := gModuleContexts[vendor]
-	if !ok {
-		return PkcsModuleSession{}, fmt.Errorf("module context not found")
+	m, ok := gModuleContexts[vendor]
+	if !ok || m == nil {
+		return nil, fmt.Errorf("module context not found")
 	}
 
-	return PkcsModuleSession{context: ctx}, nil
+	return &PkcsModuleSession{module: m}, nil
 }
 
 func (pm *PkcsModuleSession) ListSlots() ([]uint, []string, error) {
-	if pm.context == nil {
-		return nil, nil, ErrNilPkcsContext
+	unlock, err := pm.lockModule()
+	if err != nil {
+		return nil, nil, err
 	}
+	defer unlock()
 
-	slots, err := pm.context.GetSlotList(true)
+	ctx := pm.module.ctx
+
+	slots, err := ctx.GetSlotList(true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get slot list: %w", err)
 	}
@@ -131,14 +175,14 @@ func (pm *PkcsModuleSession) ListSlots() ([]uint, []string, error) {
 	slotNames := make([]string, 0, len(slots))
 
 	for _, slot := range slots {
-		info, err := pm.context.GetSlotInfo(slot)
+		info, err := ctx.GetSlotInfo(slot)
 		if err != nil {
 			continue
 		}
 
 		// some modules (looking at you NetSet) don't properly set SlotInfo flags
 		// therefore this should be more reliable way to check if slot has token
-		_, err = pm.context.GetTokenInfo(slot)
+		_, err = ctx.GetTokenInfo(slot)
 		if err != nil {
 			continue
 		}
@@ -151,29 +195,33 @@ func (pm *PkcsModuleSession) ListSlots() ([]uint, []string, error) {
 }
 
 func (pm *PkcsModuleSession) OpenSessionAndLogin(pin string, slotId int) error {
-	if pm.context == nil {
-		return ErrNilPkcsContext
+	unlock, err := pm.lockModule()
+	if err != nil {
+		return err
 	}
+	defer unlock()
+
+	ctx := pm.module.ctx
 
 	if slotId < 0 {
 		return fmt.Errorf("invalid slot id: %d", slotId)
 	}
 
-	_ = pm.CloseSession()
+	_ = pm.closeSessionLocked()
 
-	session, err := pm.context.OpenSession(uint(slotId), pkcs11.CKF_SERIAL_SESSION|pkcs11.CKF_RW_SESSION)
+	session, err := ctx.OpenSession(uint(slotId), pkcs11.CKF_SERIAL_SESSION|pkcs11.CKF_RW_SESSION)
 	if err != nil {
 		return fmt.Errorf("failed to open PKCS#11 session: %w", err)
 	}
 
-	err = pm.context.Login(session, pkcs11.CKU_USER, pin)
+	err = ctx.Login(session, pkcs11.CKU_USER, pin)
 	if err != nil {
 		if strings.Contains(err.Error(), "CKR_USER_ALREADY_LOGGED_IN") {
 			pm.session = session
 			return nil
 		}
 
-		pm.context.CloseSession(session)
+		ctx.CloseSession(session)
 		return fmt.Errorf("failed to login to smart card: %w", err)
 	}
 
@@ -184,18 +232,17 @@ func (pm *PkcsModuleSession) OpenSessionAndLogin(pin string, slotId int) error {
 
 const findObjectsBatchSize = 8
 
+// findObjects expects the module lock to be held.
 func (pm *PkcsModuleSession) findObjects(template []*pkcs11.Attribute) (objects []pkcs11.ObjectHandle, err error) {
-	if pm.context == nil {
-		return nil, ErrNilPkcsContext
-	}
+	ctx := pm.module.ctx
 
-	err = pm.context.FindObjectsInit(pm.session, template)
+	err = ctx.FindObjectsInit(pm.session, template)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize object search: %w", err)
 	}
 
 	defer func() {
-		finalErr := pm.context.FindObjectsFinal(pm.session)
+		finalErr := ctx.FindObjectsFinal(pm.session)
 		if finalErr != nil {
 			objects = nil
 			err = errors.Join(err, fmt.Errorf("failed to finalize object search: %w", finalErr))
@@ -203,7 +250,7 @@ func (pm *PkcsModuleSession) findObjects(template []*pkcs11.Attribute) (objects 
 	}()
 
 	for {
-		batch, _, findErr := pm.context.FindObjects(pm.session, findObjectsBatchSize)
+		batch, _, findErr := ctx.FindObjects(pm.session, findObjectsBatchSize)
 		if findErr != nil {
 			return nil, fmt.Errorf("failed to find objects: %w", findErr)
 		}
@@ -226,10 +273,9 @@ type rawCertificate struct {
 // The returned error is non-nil only if the search itself failed. Objects
 // whose attributes can't be read are skipped and reported in the second
 // result, so that one broken object doesn't hide the usable ones.
+// It expects the module lock to be held.
 func (pm *PkcsModuleSession) getRawCertificates() ([]rawCertificate, []error, error) {
-	if pm.context == nil {
-		return nil, nil, ErrNilPkcsContext
-	}
+	ctx := pm.module.ctx
 
 	searchTemplate := []*pkcs11.Attribute{
 		pkcs11.NewAttribute(pkcs11.CKA_CLASS, pkcs11.CKO_CERTIFICATE),
@@ -248,7 +294,7 @@ func (pm *PkcsModuleSession) getRawCertificates() ([]rawCertificate, []error, er
 	raws := make([]rawCertificate, 0, len(objects))
 	var skipped []error
 	for _, object := range objects {
-		attr, err := pm.context.GetAttributeValue(pm.session, object, getTemplate)
+		attr, err := ctx.GetAttributeValue(pm.session, object, getTemplate)
 		if err != nil {
 			skipped = append(skipped, fmt.Errorf("reading certificate object %d: %w", object, err))
 			continue
@@ -276,9 +322,11 @@ func (pm *PkcsModuleSession) getRawCertificates() ([]rawCertificate, []error, er
 // The result is cached until the session is closed. Only successful results
 // are cached, and the caller gets its own copy of the slice.
 func (pm *PkcsModuleSession) GetCertificates() ([]NamedCert, error) {
-	if pm.context == nil {
-		return nil, ErrNilPkcsContext
+	unlock, err := pm.lockModule()
+	if err != nil {
+		return nil, err
 	}
+	defer unlock()
 
 	if pm.session == 0 {
 		return nil, ErrInvalidPkcsSession
@@ -330,10 +378,13 @@ func parseCertificates(raws []rawCertificate, skipped []error) ([]NamedCert, err
 }
 
 func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]byte, error) {
-
-	if pm.context == nil {
-		return nil, ErrNilPkcsContext
+	unlock, err := pm.lockModule()
+	if err != nil {
+		return nil, err
 	}
+	defer unlock()
+
+	ctx := pm.module.ctx
 
 	if pm.session == 0 {
 		return nil, ErrInvalidPkcsSession
@@ -355,7 +406,7 @@ func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]b
 		pkcs11.NewMechanism(pkcs11.CKM_RSA_PKCS, nil),
 	}
 
-	err = pm.context.SignInit(pm.session, mech, objects[0])
+	err = ctx.SignInit(pm.session, mech, objects[0])
 	if err != nil {
 		return nil, fmt.Errorf("sign initialization: %w", err)
 	}
@@ -370,7 +421,7 @@ func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]b
 	}
 	pkcsMessage = append(pkcsMessage, sha256digest...)
 
-	sig, err := pm.context.Sign(pm.session, pkcsMessage)
+	sig, err := ctx.Sign(pm.session, pkcsMessage)
 	if err != nil {
 		return nil, fmt.Errorf("signing message: %w", err)
 	}
@@ -382,9 +433,17 @@ func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]b
 // drops everything that was cached from it. It is safe to call repeatedly;
 // calling it without an open session is a no-op.
 func (pm *PkcsModuleSession) CloseSession() error {
-	if pm.context == nil {
-		return ErrNilPkcsContext
+	unlock, err := pm.lockModule()
+	if err != nil {
+		return err
 	}
+	defer unlock()
+
+	return pm.closeSessionLocked()
+}
+
+func (pm *PkcsModuleSession) closeSessionLocked() error {
+	ctx := pm.module.ctx
 
 	if pm.session == 0 {
 		pm.certs = nil
@@ -396,8 +455,8 @@ func (pm *PkcsModuleSession) CloseSession() error {
 	pm.session = 0
 	pm.certs = nil
 
-	err1 := pm.context.Logout(session)
-	err2 := pm.context.CloseSession(session)
+	err1 := ctx.Logout(session)
+	err2 := ctx.CloseSession(session)
 
 	return errors.Join(err1, err2)
 }
