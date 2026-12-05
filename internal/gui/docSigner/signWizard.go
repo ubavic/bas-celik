@@ -78,6 +78,10 @@ func InitSignWizard(win fyne.Window, translate func(string, ...any) string, load
 
 	gWizard.appendStep(&moduleStep{})
 
+	if len(loadedVendors) == 1 {
+		gWizard.goNext()
+	}
+
 	return gWizard
 }
 
