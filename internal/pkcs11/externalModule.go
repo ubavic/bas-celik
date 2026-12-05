@@ -179,6 +179,40 @@ func (pm *PkcsModuleSession) OpenSessionAndLogin(pin string, slotId int) error {
 	return nil
 }
 
+const findObjectsBatchSize = 8
+
+func (pm *PkcsModuleSession) findObjects(template []*pkcs11.Attribute) (objects []pkcs11.ObjectHandle, err error) {
+	if pm.context == nil {
+		return nil, ErrNilPkcsContext
+	}
+
+	err = pm.context.FindObjectsInit(pm.session, template)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize object search: %w", err)
+	}
+
+	defer func() {
+		finalErr := pm.context.FindObjectsFinal(pm.session)
+		if finalErr != nil {
+			objects = nil
+			err = errors.Join(err, fmt.Errorf("failed to finalize object search: %w", finalErr))
+		}
+	}()
+
+	for {
+		batch, _, findErr := pm.context.FindObjects(pm.session, findObjectsBatchSize)
+		if findErr != nil {
+			return nil, fmt.Errorf("failed to find objects: %w", findErr)
+		}
+
+		objects = append(objects, batch...)
+
+		if len(batch) < findObjectsBatchSize {
+			return objects, nil
+		}
+	}
+}
+
 func (pm *PkcsModuleSession) getRawCertificates() ([][]byte, [][]byte, error) {
 	if pm.context == nil {
 		return nil, nil, ErrNilPkcsContext
@@ -193,19 +227,9 @@ func (pm *PkcsModuleSession) getRawCertificates() ([][]byte, [][]byte, error) {
 		pkcs11.NewAttribute(pkcs11.CKA_VALUE, nil),
 	}
 
-	err := pm.context.FindObjectsInit(pm.session, searchTemplate)
+	objects, err := pm.findObjects(searchTemplate)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to initialize object search: %w", err)
-	}
-
-	objects, _, err := pm.context.FindObjects(pm.session, 10)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to find objects: %w", err)
-	}
-
-	err = pm.context.FindObjectsFinal(pm.session)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to finalize object search: %w", err)
+		return nil, nil, err
 	}
 
 	ids := make([][]byte, 0, len(objects))
@@ -268,26 +292,16 @@ func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]b
 		return nil, ErrInvalidPkcsSession
 	}
 
-	err := pm.context.FindObjectsInit(pm.session, []*pkcs11.Attribute{
+	objects, err := pm.findObjects([]*pkcs11.Attribute{
 		pkcs11.NewAttribute(pkcs11.CKA_CLASS, pkcs11.CKO_PRIVATE_KEY),
 		pkcs11.NewAttribute(pkcs11.CKA_ID, certId),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("private key search initialization: %w", err)
-	}
-
-	objects, _, err := pm.context.FindObjects(pm.session, 1)
-	if err != nil {
-		return nil, fmt.Errorf("object search: %w", err)
+		return nil, fmt.Errorf("private key search: %w", err)
 	}
 
 	if len(objects) == 0 {
 		return nil, fmt.Errorf("no private key found")
-	}
-
-	err = pm.context.FindObjectsFinal(pm.session)
-	if err != nil {
-		return nil, fmt.Errorf("finalizing object search: %w", err)
 	}
 
 	mech := []*pkcs11.Mechanism{
