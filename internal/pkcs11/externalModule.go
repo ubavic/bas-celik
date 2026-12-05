@@ -4,6 +4,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,9 @@ type moduleContext struct {
 	mu     sync.Mutex
 	ctx    *pkcs11.Ctx
 	closed bool // set by Deinit; ctx must not be used afterwards
+
+	path string // as given by the caller, for messages
+	key  string // moduleKey(path); immutable
 }
 
 // wrapper around pkcs11.SessionHandle
@@ -87,12 +92,18 @@ func Deinit() {
 				m.ctx.CloseAllSessions(s)
 			}
 
+			if err := m.ctx.Finalize(); err != nil {
+				logger.Error(fmt.Errorf("finalizing module `%s`: %w", m.path, err))
+			}
+
 			m.ctx.Destroy()
 			m.closed = true
 		}
 
 		m.mu.Unlock()
 	}
+
+	clear(gModuleContexts)
 }
 
 func (pm *PkcsModuleSession) lockModule() (func(), error) {
@@ -110,6 +121,38 @@ func (pm *PkcsModuleSession) lockModule() (func(), error) {
 	return pm.module.mu.Unlock, nil
 }
 
+// moduleKey identifies the library file behind a module path, so that
+// different spellings of the same path (relative, with "..", through a
+// symlink, differing in case on Windows) are recognized as one module.
+func moduleKey(path string) string {
+	key := filepath.Clean(path)
+
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+
+	if resolved, err := filepath.EvalSymlinks(key); err == nil {
+		key = resolved
+	}
+
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+
+	return key
+}
+
+// LoadModules loads the PKCS#11 modules and returns the vendors that are
+// available afterwards. Vendors that fail to load are left out and described
+// in the returned error, so a partial result comes with a non-nil error.
+//
+//   - Vendors that point to the same library (the same file, also through
+//     a symlink or a different spelling of the path) share one module. A
+//     library can be initialized only once per process.
+//   - It can be called repeatedly. A vendor that is already loaded from the
+//     same library is reported as loaded and its module is kept; a vendor that
+//     is loaded from another library is an error. Modules are replaced only
+//     after Deinit.
 func LoadModules(modulePaths []ModulePath) ([]CardVendor, error) {
 	var loadedVendors []CardVendor
 	var errs []error
@@ -117,7 +160,7 @@ func LoadModules(modulePaths []ModulePath) ([]CardVendor, error) {
 	var foundVendor []CardVendor
 	for _, mp := range modulePaths {
 		if slices.Contains(foundVendor, mp.Vendor) {
-			return nil, fmt.Errorf("duplicate vendor found: %d %s", mp.Vendor, mp.Path)
+			return nil, fmt.Errorf("duplicate vendor found: %s (`%s`)", mp.Vendor, mp.Path)
 		}
 		foundVendor = append(foundVendor, mp.Vendor)
 	}
@@ -125,20 +168,52 @@ func LoadModules(modulePaths []ModulePath) ([]CardVendor, error) {
 	gModuleContextsMu.Lock()
 	defer gModuleContextsMu.Unlock()
 
+	byKey := make(map[string]*moduleContext)
+	for _, m := range gModuleContexts {
+		if m != nil {
+			byKey[m.key] = m
+		}
+	}
+
 	for _, mp := range modulePaths {
-		pkcsCtx := pkcs11.New(mp.Path)
-		if pkcsCtx == nil {
-			errs = append(errs, fmt.Errorf("loading module `%s`", mp.Path))
+		if mp.Path == "" {
+			errs = append(errs, fmt.Errorf("empty module path for vendor %s", mp.Vendor))
 			continue
 		}
 
-		err := pkcsCtx.Initialize()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("initializing module `%s`", mp.Path))
+		key := moduleKey(mp.Path)
+
+		if existing := gModuleContexts[mp.Vendor]; existing != nil {
+			if existing.key == key {
+				loadedVendors = append(loadedVendors, mp.Vendor)
+			} else {
+				errs = append(errs, fmt.Errorf(
+					"vendor %s is already loaded from `%s`, can't load `%s`",
+					mp.Vendor, existing.path, mp.Path,
+				))
+			}
 			continue
 		}
 
-		gModuleContexts[mp.Vendor] = &moduleContext{ctx: pkcsCtx}
+		m, shared := byKey[key]
+		if !shared {
+			pkcsCtx := pkcs11.New(mp.Path)
+			if pkcsCtx == nil {
+				errs = append(errs, fmt.Errorf("loading module `%s`", mp.Path))
+				continue
+			}
+
+			if err := pkcsCtx.Initialize(); err != nil {
+				pkcsCtx.Destroy()
+				errs = append(errs, fmt.Errorf("initializing module `%s`: %w", mp.Path, err))
+				continue
+			}
+
+			m = &moduleContext{ctx: pkcsCtx, path: mp.Path, key: key}
+			byKey[key] = m
+		}
+
+		gModuleContexts[mp.Vendor] = m
 		loadedVendors = append(loadedVendors, mp.Vendor)
 	}
 
