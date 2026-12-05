@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/miekg/pkcs11"
+
+	"github.com/ubavic/bas-celik/v2/internal/logger"
 )
 
 type NamedCert struct {
@@ -29,6 +31,7 @@ var gModuleContexts map[CardVendor]*pkcs11.Ctx
 
 var ErrNilPkcsContext = fmt.Errorf("nil PKCS#11 context")
 var ErrInvalidPkcsSession = fmt.Errorf("invalid PKCS#11 session")
+var ErrNoUsableCertificates = fmt.Errorf("no usable certificates")
 
 func init() {
 	gModuleContexts = make(map[CardVendor]*pkcs11.Ctx)
@@ -213,7 +216,17 @@ func (pm *PkcsModuleSession) findObjects(template []*pkcs11.Attribute) (objects 
 	}
 }
 
-func (pm *PkcsModuleSession) getRawCertificates() ([][]byte, [][]byte, error) {
+type rawCertificate struct {
+	id    []byte
+	value []byte
+}
+
+// getRawCertificates reads all certificate objects visible in the session.
+//
+// The returned error is non-nil only if the search itself failed. Objects
+// whose attributes can't be read are skipped and reported in the second
+// result, so that one broken object doesn't hide the usable ones.
+func (pm *PkcsModuleSession) getRawCertificates() ([]rawCertificate, []error, error) {
 	if pm.context == nil {
 		return nil, nil, ErrNilPkcsContext
 	}
@@ -232,23 +245,36 @@ func (pm *PkcsModuleSession) getRawCertificates() ([][]byte, [][]byte, error) {
 		return nil, nil, err
 	}
 
-	ids := make([][]byte, 0, len(objects))
-	certificates := make([][]byte, 0, len(objects))
-	allErrors := []error{}
+	raws := make([]rawCertificate, 0, len(objects))
+	var skipped []error
 	for _, object := range objects {
 		attr, err := pm.context.GetAttributeValue(pm.session, object, getTemplate)
 		if err != nil {
-			allErrors = append(allErrors, err)
+			skipped = append(skipped, fmt.Errorf("reading certificate object %d: %w", object, err))
 			continue
 		}
 
-		ids = append(ids, attr[0].Value)
-		certificates = append(certificates, attr[1].Value)
+		if len(attr) < 2 {
+			skipped = append(skipped, fmt.Errorf("reading certificate object %d: got %d attributes, expected 2", object, len(attr)))
+			continue
+		}
+
+		raws = append(raws, rawCertificate{id: attr[0].Value, value: attr[1].Value})
 	}
 
-	return ids, certificates, errors.Join(allErrors...)
+	return raws, skipped, nil
 }
 
+// GetCertificates returns the certificates found on the token.
+//
+// Certificates that can't be read or parsed are skipped and logged, so one
+// broken object doesn't prevent the use of the others. An error is returned
+// only if the search itself fails, or if the token holds certificates but none
+// of them is usable (ErrNoUsableCertificates). A token without any
+// certificate objects yields an empty list and no error.
+//
+// The result is cached until the session is closed. Only successful results
+// are cached, and the caller gets its own copy of the slice.
 func (pm *PkcsModuleSession) GetCertificates() ([]NamedCert, error) {
 	if pm.context == nil {
 		return nil, ErrNilPkcsContext
@@ -259,27 +285,48 @@ func (pm *PkcsModuleSession) GetCertificates() ([]NamedCert, error) {
 	}
 
 	if len(pm.certs) > 0 {
-		return pm.certs, nil
+		return slices.Clone(pm.certs), nil
 	}
 
-	ids, rawCertificates, err := pm.getRawCertificates()
+	raws, skipped, err := pm.getRawCertificates()
 	if err != nil {
 		return nil, err
 	}
 
-	pm.certs = []NamedCert{}
-	allErrors := []error{}
-	for i, rawCertificate := range rawCertificates {
-		cert, err := x509.ParseCertificate(rawCertificate)
+	certs, err := parseCertificates(raws, skipped)
+	if err != nil {
+		return nil, err
+	}
+
+	pm.certs = certs
+
+	return slices.Clone(certs), nil
+}
+
+// parseCertificates parses the raw certificates and applies the skipping
+// rules documented on GetCertificates. The skipped argument holds failures
+// that happened earlier, while reading the objects.
+func parseCertificates(raws []rawCertificate, skipped []error) ([]NamedCert, error) {
+	certs := make([]NamedCert, 0, len(raws))
+	for _, raw := range raws {
+		cert, err := x509.ParseCertificate(raw.value)
 		if err != nil {
-			allErrors = append(allErrors, err)
+			skipped = append(skipped, fmt.Errorf("parsing certificate %x: %w", raw.id, err))
 			continue
 		}
 
-		pm.certs = append(pm.certs, NamedCert{Certificate: cert, Id: ids[i]})
+		certs = append(certs, NamedCert{Certificate: cert, Id: raw.id})
 	}
 
-	return pm.certs, errors.Join(allErrors...)
+	for _, skippedErr := range skipped {
+		logger.Error(fmt.Errorf("skipping certificate: %w", skippedErr))
+	}
+
+	if len(certs) == 0 && len(skipped) > 0 {
+		return nil, fmt.Errorf("%w: %w", ErrNoUsableCertificates, errors.Join(skipped...))
+	}
+
+	return certs, nil
 }
 
 func (pm *PkcsModuleSession) SignDigest(certId []byte, sha256digest []byte) ([]byte, error) {
