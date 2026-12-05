@@ -56,7 +56,7 @@ jobs:
           echo "  Version = \"$VERSION\"" >> FyneApp.toml
       - name: Build and package GUI version
         run: |
-          fyne package -os linux -release
+          fyne package -os linux -release -tags no_emoji
           mv 'Bas Celik.tar.xz' bas-celik.linux.amd64.tar.xz
       - name: Extract bin
         run: |
@@ -115,7 +115,7 @@ jobs:
           echo "  Version = \"$VERSION\"" >> FyneApp.toml
       - name: Build and package GUI version
         run: |
-          fyne package -os linux -release
+          fyne package -os linux -release -tags no_emoji
           mv 'Bas Celik.tar.xz' bas-celik.linux.arm64.tar.xz
       - name: Extract bin
         run: |
@@ -168,7 +168,7 @@ jobs:
           "  Version = `"$version`"" | Out-File -FilePath "FyneApp.toml" -Append
       - name: Build
         run: |
-          fyne package -os windows -release
+          fyne package -os windows -release -tags no_emoji
           mv 'Bas Celik.exe' bas-celik.windows.amd64.exe
       - name: Build CLI version
         run: |
@@ -204,7 +204,7 @@ jobs:
           echo "  Version = \"$VERSION\"" >> FyneApp.toml
       - name: Build GUI version
         run: |
-          fyne package -os darwin -release
+          fyne package -os darwin -release -tags no_emoji
           codesign --force --deep -s - 'Bas Celik.app'
           tar -czf bas-celik.macos.arm.tar.gz 'Bas Celik.app'
       - name: Build CLI version
@@ -244,7 +244,7 @@ jobs:
           echo "  Version = \"$VERSION\"" >> FyneApp.toml
       - name: Build GUI version
         run: |
-          fyne package -os darwin -release
+          fyne package -os darwin -release -tags no_emoji
           codesign --force --deep -s - 'Bas Celik.app'
           tar -czf bas-celik.macos.intel.tar.gz 'Bas Celik.app'
       - name: Build CLI version
