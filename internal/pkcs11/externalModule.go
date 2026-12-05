@@ -55,6 +55,42 @@ var ErrInvalidPkcsSession = fmt.Errorf("invalid PKCS#11 session")
 var ErrNoUsableCertificates = fmt.Errorf("no usable certificates")
 var ErrModuleClosed = fmt.Errorf("PKCS#11 module is closed")
 
+var (
+	ErrPinIncorrect = errors.New("incorrect PIN")
+	ErrPinLocked    = errors.New("PIN is locked")
+	ErrPinLenRange  = errors.New("PIN length is out of range")
+	ErrPinExpired   = errors.New("PIN has expired")
+)
+
+func loginError(err error) error {
+	var pkcsErr pkcs11.Error
+
+	var reason error
+	if errors.As(err, &pkcsErr) {
+		switch uint(pkcsErr) {
+		case pkcs11.CKR_PIN_INCORRECT:
+			reason = ErrPinIncorrect
+		case pkcs11.CKR_PIN_LOCKED:
+			reason = ErrPinLocked
+		case pkcs11.CKR_PIN_LEN_RANGE:
+			reason = ErrPinLenRange
+		case pkcs11.CKR_PIN_EXPIRED:
+			reason = ErrPinExpired
+		}
+	}
+
+	if reason == nil {
+		return fmt.Errorf("failed to login to smart card: %w", err)
+	}
+
+	return fmt.Errorf("failed to login to smart card: %w: %w", reason, err)
+}
+
+func isPkcsError(err error, code uint) bool {
+	var pkcsErr pkcs11.Error
+	return errors.As(err, &pkcsErr) && uint(pkcsErr) == code
+}
+
 func init() {
 	gModuleContexts = make(map[CardVendor]*moduleContext)
 }
@@ -290,14 +326,20 @@ func (pm *PkcsModuleSession) OpenSessionAndLogin(pin string, slotId int) error {
 	}
 
 	err = ctx.Login(session, pkcs11.CKU_USER, pin)
-	if err != nil {
-		if strings.Contains(err.Error(), "CKR_USER_ALREADY_LOGGED_IN") {
-			pm.session = session
-			return nil
+
+	if isPkcsError(err, pkcs11.CKR_USER_ALREADY_LOGGED_IN) {
+		err = ctx.Logout(session)
+		if err != nil {
+			ctx.CloseSession(session)
+			return fmt.Errorf("failed to end the existing login: %w", err)
 		}
 
+		err = ctx.Login(session, pkcs11.CKU_USER, pin)
+	}
+
+	if err != nil {
 		ctx.CloseSession(session)
-		return fmt.Errorf("failed to login to smart card: %w", err)
+		return loginError(err)
 	}
 
 	pm.session = session
