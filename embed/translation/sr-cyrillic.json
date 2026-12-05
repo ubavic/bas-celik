@@ -214,5 +214,10 @@
   "xmlSign.slot": "Слот",
   "xmlSign.certificate": "Сертификат",
   "xmlSign.file": "Датотека",
-  "xmlSign.pinWarning": "Упозорење: три погрешна PIN-а закључавају токен."
+  "xmlSign.pinWarning": "Упозорење: три погрешна PIN-а закључавају токен.",
+  "xmlSign.pinIncorrect": "Погрешан PIN.",
+  "xmlSign.pinLocked": "PIN је закључан. Откључајте токен пре него што покушате поново.",
+  "xmlSign.pinLength": "Токен не прихвата PIN ове дужине.",
+  "xmlSign.pinExpired": "PIN је истекао и мора да се промени.",
+  "xmlSign.noValidCert": "На токену нема важећег сертификата за потписивање."
 }

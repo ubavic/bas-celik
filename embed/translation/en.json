@@ -214,5 +214,10 @@
   "xmlSign.slot": "Slot",
   "xmlSign.certificate": "Certificate",
   "xmlSign.file": "File",
-  "xmlSign.pinWarning": "Warning: three wrong PINs will lock the token."
+  "xmlSign.pinWarning": "Warning: three wrong PINs will lock the token.",
+  "xmlSign.pinIncorrect": "Incorrect PIN.",
+  "xmlSign.pinLocked": "The PIN is locked. Unblock the token before trying again.",
+  "xmlSign.pinLength": "The token does not accept a PIN of this length.",
+  "xmlSign.pinExpired": "The PIN has expired and must be changed.",
+  "xmlSign.noValidCert": "The token holds no valid certificate for signing."
 }

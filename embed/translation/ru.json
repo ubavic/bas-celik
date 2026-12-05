@@ -214,5 +214,10 @@
   "xmlSign.slot": "Слот",
   "xmlSign.certificate": "Сертификат",
   "xmlSign.file": "Файл",
-  "xmlSign.pinWarning": "Внимание: три неверных PIN заблокируют токен."
+  "xmlSign.pinWarning": "Внимание: три неверных PIN заблокируют токен.",
+  "xmlSign.pinIncorrect": "Неверный PIN.",
+  "xmlSign.pinLocked": "PIN заблокирован. Разблокируйте токен, прежде чем повторить попытку.",
+  "xmlSign.pinLength": "Токен не принимает PIN такой длины.",
+  "xmlSign.pinExpired": "Срок действия PIN истёк, его необходимо сменить.",
+  "xmlSign.noValidCert": "На токене нет действующего сертификата для подписи."
 }

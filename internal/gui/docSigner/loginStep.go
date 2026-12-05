@@ -1,6 +1,9 @@
 package docSigning
 
 import (
+	"errors"
+	"time"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
@@ -24,6 +27,11 @@ func (l *loginStep) activate() *fyne.Container {
 				gWizard.nextBtn.Enable()
 			} else {
 				gWizard.nextBtn.Disable()
+			}
+		}
+		l.pinEntry.OnSubmitted = func(_ string) {
+			if gWizard.isCurrent(l) && !gWizard.nextBtn.Disabled() {
+				gWizard.goNext()
 			}
 		}
 	}
@@ -57,8 +65,16 @@ func (l *loginStep) complete() *stepError {
 		return &stepError{"", nil}
 	}
 
+	slotIdx := gWizard.selectedSlotIdx
+	if gWizard.session == nil || slotIdx < 0 || slotIdx >= len(gWizard.slotIds) || gWizard.selectedVendorIdx < 0 {
+		return &stepError{"", nil}
+	}
+
+	// Everything the background work needs is read here, on the UI goroutine.
 	pin := l.pinEntry.Text
-	slotId := int(gWizard.slotIds[gWizard.selectedSlotIdx])
+	slotId := int(gWizard.slotIds[slotIdx])
+	session := gWizard.session
+	vendor := gWizard.loadedVendors[gWizard.selectedVendorIdx]
 
 	l.pinEntry.SetText("XXXXXXXX")
 	l.pinEntry.DisableableWidget.Disable()
@@ -70,36 +86,22 @@ func (l *loginStep) complete() *stepError {
 	}
 
 	go func() {
-		// Both PKCS#11 calls are slow, so they stay off the Fyne goroutine;
+		// The PKCS#11 calls are slow, so they stay off the Fyne goroutine;
 		// only the widget updates below are queued with fyne.Do.
-		loginErr := gWizard.session.OpenSessionAndLogin(pin, slotId)
-
-		var certs []pkcs11.NamedCert
-		var certsErr error
-		if loginErr == nil {
-			certs, certsErr = gWizard.session.GetCertificates()
-		}
+		certs, failure := loginAndListCertificates(session, pin, slotId, vendor)
 
 		fyne.Do(func() {
-			if loginErr != nil {
-				l.showError(gWizard.t("xmlSign.loginError"))
-				logger.Error(loginErr)
-				gWizard.nextBtn.Enable()
-				gWizard.backBtn.Enable()
-				l.pinEntry.DisableableWidget.Enable()
-				l.pinEntry.SetText("")
+			if gWizard == nil {
 				return
 			}
 
-			if certsErr != nil || len(certs) == 0 {
-				msg := gWizard.t("crypto.noCertFound")
-				if certsErr != nil {
-					msg += ": " + certsErr.Error()
-				}
-				l.showError(msg)
-				gWizard.nextBtn.Enable()
-				gWizard.backBtn.Enable()
+			if failure != nil {
+				logger.Error(failure.cause)
+				l.showError(gWizard.t(failure.msgKey))
+
+				l.pinEntry.DisableableWidget.Enable()
 				l.pinEntry.SetText("")
+				gWizard.backBtn.Enable()
 				return
 			}
 
@@ -120,6 +122,45 @@ func (l *loginStep) complete() *stepError {
 	}()
 
 	return nil
+}
+
+type loginFailure struct {
+	msgKey string
+	cause  error
+}
+
+// loginAndListCertificates logs in to the token and returns the certificates
+// that can be used for signing. If it fails after the login succeeded, it logs
+// out again, so that the keys aren't left unlocked while the user is told that
+// nothing worked.
+func loginAndListCertificates(session *pkcs11.PkcsModuleSession, pin string, slotId int, vendor pkcs11.CardVendor) ([]pkcs11.NamedCert, *loginFailure) {
+	err := session.OpenSessionAndLogin(pin, slotId)
+	if err != nil {
+		return nil, &loginFailure{msgKey: loginErrorKey(err), cause: err}
+	}
+
+	fail := func(msgKey string, cause error) ([]pkcs11.NamedCert, *loginFailure) {
+		if closeErr := session.CloseSession(); closeErr != nil {
+			logger.Error(closeErr)
+		}
+		return nil, &loginFailure{msgKey: msgKey, cause: cause}
+	}
+
+	certs, err := session.GetCertificates()
+	if err != nil {
+		return fail("crypto.noCertFound", err)
+	}
+
+	if len(certs) == 0 {
+		return fail("crypto.noCertFound", errors.New("the token holds no certificates"))
+	}
+
+	candidates := signingCandidates(certs, vendor, time.Now())
+	if len(candidates) == 0 {
+		return fail("xmlSign.noValidCert", errors.New("the token holds no valid certificate for signing"))
+	}
+
+	return candidates, nil
 }
 
 func (l *loginStep) showError(msg string) {

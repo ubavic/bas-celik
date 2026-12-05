@@ -31,7 +31,7 @@ func (m *moduleStep) activate() *fyne.Container {
 	}
 	m.moduleSelect.DisableableWidget.Enable()
 
-	if len(gWizard.loadedVendors) > 0 {
+	if m.moduleSelect.SelectedIndex() < 0 && len(gWizard.loadedVendors) > 0 {
 		m.moduleSelect.SetSelectedIndex(0)
 	}
 

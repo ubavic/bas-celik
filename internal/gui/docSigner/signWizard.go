@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ubavic/bas-celik/v2/internal/gui/widgets"
+	"github.com/ubavic/bas-celik/v2/internal/logger"
 	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
@@ -96,6 +97,11 @@ func (w *SignWizard) Deinit() {
 
 func (w *SignWizard) currentStepIdx() int {
 	return len(w.steps) - 1
+}
+
+func (w *SignWizard) isCurrent(step wizardStep) bool {
+	n := len(w.steps)
+	return n > 0 && w.steps[n-1] == step
 }
 
 func (w *SignWizard) removeLastStep() {
@@ -194,11 +200,18 @@ func (w *SignWizard) goBack() {
 func (w *SignWizard) goNext() {
 	step := w.steps[w.currentStepIdx()]
 
-	err := step.complete()
-	if err != nil && err.msg != "" {
-		if w.onStatusMsg != nil {
+	// A non-nil error always means "stay on this step". An empty message is
+	// used by steps that aren't ready to be completed (nothing selected yet),
+	// which needs no explanation.
+	if err := step.complete(); err != nil {
+		if err.err != nil {
+			logger.Error(err.err)
+		}
+
+		if err.msg != "" && w.onStatusMsg != nil {
 			w.onStatusMsg(w.t(err.msg))
 		}
+
 		return
 	}
 

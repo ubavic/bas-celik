@@ -1,7 +1,6 @@
 package smartbox
 
 import (
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -56,28 +55,7 @@ func (s *SmartBoxServer) handleGetCertificates(session *SmartboxSession, data []
 }
 
 func GetValidCertificates(namedCerts []pkcs11.NamedCert, cardVendor pkcs11.CardVendor) []pkcs11.NamedCert {
-	now := time.Now()
-
-	validNamedCertificates := make([]pkcs11.NamedCert, 0, len(namedCerts))
-	for _, namedCert := range namedCerts {
-		if now.Before(namedCert.Certificate.NotBefore) {
-			continue
-		}
-
-		if now.After(namedCert.Certificate.NotAfter) {
-			continue
-		}
-
-		if cardVendor == pkcs11.CardVendorMup {
-			if namedCert.Certificate.KeyUsage&x509.KeyUsageContentCommitment == 0 {
-				continue
-			}
-		}
-
-		validNamedCertificates = append(validNamedCertificates, namedCert)
-	}
-
-	return validNamedCertificates
+	return pkcs11.FilterValidCertificates(namedCerts, cardVendor, time.Now())
 }
 
 func GetCertificateAliases(namedCerts []pkcs11.NamedCert) []CertificateAlias {
