@@ -3,7 +3,7 @@ module github.com/ubavic/bas-celik/v2
 go 1.26.0
 
 require (
-	fyne.io/fyne/v2 v2.8.3
+	fyne.io/fyne/v2 v2.8.4
 	github.com/beevik/etree v1.8.1
 	github.com/coder/websocket v1.8.15
 	github.com/ebfe/scard v0.0.0-20241214075232-7af069cabc25
@@ -45,7 +45,7 @@ require (
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect
 	github.com/rymdport/portal v0.4.2 // indirect
 	github.com/sirosfoundation/go-cryptoutil v0.7.2 // indirect
-	github.com/srwiley/oksvg v0.0.0-20261205032132-34f653cf59c4 // indirect
+	github.com/srwiley/oksvg v0.0.0-20261206015105-b66d710fef9d // indirect
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tiendc/go-deepcopy v1.7.2 // indirect
