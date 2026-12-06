@@ -1,9 +1,11 @@
 package docSigning
 
 import (
+	"image/color"
 	"slices"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
@@ -46,7 +48,12 @@ func newSlotStep(w *SignWizard, vendor pkcs11.CardVendor, session tokenSession) 
 func (s *slotStep) oneWay() bool { return false }
 
 func (s *slotStep) view() fyne.CanvasObject {
-	return container.New(layout.NewHBoxLayout(), s.slotSelect, s.refreshButton)
+	minWidthSpacer := canvas.NewRectangle(color.Transparent)
+	minWidthSpacer.SetMinSize(fyne.NewSize(500, 0))
+
+	stackContainer := container.NewStack(minWidthSpacer, s.slotSelect)
+
+	return container.New(layout.NewHBoxLayout(), stackContainer, s.refreshButton)
 }
 
 // selected returns the index of the chosen slot in slotIds, or -1.
