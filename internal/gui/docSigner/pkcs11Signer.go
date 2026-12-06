@@ -5,12 +5,10 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
-
-	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
 type pkcs11Signer struct {
-	session *pkcs11.PkcsModuleSession
+	session tokenSession
 	certId  []byte
 	cert    *x509.Certificate
 }

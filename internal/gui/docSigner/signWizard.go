@@ -11,96 +11,131 @@ import (
 	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
-var gWizard *SignWizard
-
+// SignWizard guides the user through signing an XML document with a PKCS#11
+// token. It shows the steps the user went through one below another, and keeps
+// them on a stack; see step.
+//
+// All methods must be called on the UI goroutine.
 type SignWizard struct {
-	Panel      *fyne.Container
-	stepsBox   *fyne.Container
-	backBtn    *widget.Button
-	nextBtn    *widget.Button
-	steps      []wizardStep
-	containers []*fyne.Container
+	Panel *fyne.Container
 
-	loadedVendors     []pkcs11.CardVendor
-	selectedVendorIdx int
+	stepsBox *fyne.Container
+	backBtn  *widget.Button
+	nextBtn  *widget.Button
 
-	slotIds         []uint
-	slotNames       []string
-	selectedSlotIdx int
+	env *environment
 
-	session         *pkcs11.PkcsModuleSession
-	certs           []pkcs11.NamedCert
-	selectedCertIdx int
-	pinEntry        *widget.Entry
-	loginErr        *widget.Label
+	stack  []stackEntry
+	closed bool
 
-	window fyne.Window
-	t      func(string, ...any) string
-
-	onStatusMsg func(string)
-
+	// ready is whether the current step can advance, as announced by it.
 	// busy is set while an operation that must not be interrupted is in
-	// progress (login, signing). Only touched on the UI goroutine.
-	busy bool
+	// progress (login, signing). The buttons are derived from both.
+	ready bool
+	busy  bool
+}
+
+type stackEntry struct {
+	step step
+	box  fyne.CanvasObject
 }
 
 func InitSignWizard(win fyne.Window, translate func(string, ...any) string, loadedVendors []pkcs11.CardVendor, onStatusMsg func(string)) *SignWizard {
-	if gWizard != nil {
-		return gWizard
-	}
+	return newSignWizard(newEnvironment(win, translate, loadedVendors, onStatusMsg))
+}
 
-	signWizard := SignWizard{
-		loadedVendors:     loadedVendors,
-		window:            win,
-		t:                 translate,
-		selectedVendorIdx: -1,
-		selectedSlotIdx:   -1,
-		selectedCertIdx:   -1,
-		onStatusMsg:       onStatusMsg,
-	}
+func newSignWizard(env *environment) *SignWizard {
+	w := &SignWizard{env: env}
 
-	heading := widget.NewLabel(translate("xmlSign.title"))
+	heading := widget.NewLabel(env.t("xmlSign.title"))
 	heading.TextStyle.Bold = true
 
-	stepsBox := container.New(layout.NewVBoxLayout(), heading)
+	w.stepsBox = container.New(layout.NewVBoxLayout(), heading)
 
-	backBtn := widget.NewButton(translate("xmlSign.back"), func() { signWizard.goBack() })
-	nextBtn := widget.NewButton(translate("xmlSign.next"), func() { signWizard.goNext() })
-	nextBtn.Importance = widget.HighImportance
-	backBtn.Disable()
-	nextBtn.Disable()
+	w.backBtn = widget.NewButton(env.t("xmlSign.back"), w.goBack)
+	w.nextBtn = widget.NewButton(env.t("xmlSign.next"), w.goNext)
+	w.nextBtn.Importance = widget.HighImportance
 
-	signWizard.stepsBox = stepsBox
-	signWizard.backBtn = backBtn
-	signWizard.nextBtn = nextBtn
-
-	scroll := container.NewVScroll(stepsBox)
+	scroll := container.NewVScroll(w.stepsBox)
 	scroll.SetMinSize(fyne.NewSize(600, 400))
-	buttonRow := container.New(layout.NewHBoxLayout(), layout.NewSpacer(), backBtn, nextBtn)
-	signWizard.Panel = container.New(layout.NewVBoxLayout(), scroll, buttonRow)
+	buttonRow := container.New(layout.NewHBoxLayout(), layout.NewSpacer(), w.backBtn, w.nextBtn)
+	w.Panel = container.New(layout.NewVBoxLayout(), scroll, buttonRow)
 
-	gWizard = &signWizard
+	w.refreshButtons()
+	w.start()
 
-	gWizard.appendStep(&moduleStep{})
-
-	if len(loadedVendors) == 1 {
-		gWizard.goNext()
-	}
-
-	return gWizard
+	return w
 }
 
+// Deinit closes the wizard and unloads the PKCS#11 modules.
 func (w *SignWizard) Deinit() {
-	if w.session != nil {
-		w.session.CloseSession()
-		w.session = nil
-	}
+	w.close()
 	pkcs11.Deinit()
-	gWizard = nil
 }
 
-func (w *SignWizard) currentStepIdx() int {
-	return len(w.steps) - 1
+// start pushes the module step. With a single module there is nothing to
+// choose, so the wizard moves on from it at once. The step stays on screen,
+// to tell the user which module is used, and the user can't return to it.
+func (w *SignWizard) start() {
+	w.push(newModuleStep(w))
+
+	if len(w.env.vendors) == 1 {
+		w.goNext() // On failure the step stays, and Next retries.
+	}
+}
+
+// canGoBack tells if there is a step to return to.
+func (w *SignWizard) canGoBack() bool {
+	n := len(w.stack)
+	if n < 2 {
+		return false
+	}
+
+	return !w.stack[n-2].step.oneWay()
+}
+
+func (w *SignWizard) t(key string, args ...any) string {
+	return w.env.t(key, args...)
+}
+
+// showStatus shows a message to the user.
+func (w *SignWizard) showStatus(msg string) {
+	if w.env.status != nil {
+		w.env.status(msg)
+	}
+}
+
+// report logs the error of a step and tells the user about it.
+func (w *SignWizard) report(err *stepError) {
+	if err.err != nil {
+		logger.Error(err.err)
+	}
+
+	if err.msg != "" {
+		w.showStatus(w.t(err.msg))
+	}
+}
+
+// current returns the step the user is on, or nil if there is none.
+func (w *SignWizard) current() step {
+	if len(w.stack) == 0 {
+		return nil
+	}
+
+	return w.stack[len(w.stack)-1].step
+}
+
+// isCurrent is used by the late callbacks of background work to find out
+// that the step they belong to was left, or that the wizard was closed
+// meanwhile.
+func (w *SignWizard) isCurrent(s step) bool {
+	return w.current() == s
+}
+
+// setReady is called by the current step to announce if it can advance.
+func (w *SignWizard) setReady(ready bool) {
+	w.ready = ready
+	w.refreshButtons()
 }
 
 // beginBusy marks the start of an operation that the user must not navigate
@@ -109,156 +144,94 @@ func (w *SignWizard) currentStepIdx() int {
 // the token session that a signature is being made with.
 func (w *SignWizard) beginBusy() {
 	w.busy = true
-	w.backBtn.Disable()
-	w.nextBtn.Disable()
+	w.refreshButtons()
 }
 
-// endBusy ends the operation. It doesn't touch the buttons: the caller knows
-// what state the step is in now and sets them accordingly.
 func (w *SignWizard) endBusy() {
 	w.busy = false
+	w.refreshButtons()
 }
 
-func (w *SignWizard) isCurrent(step wizardStep) bool {
-	n := len(w.steps)
-	return n > 0 && w.steps[n-1] == step
+// refreshButtons derives the buttons from the state of the wizard.
+func (w *SignWizard) refreshButtons() {
+	setEnabled(w.backBtn, !w.busy && w.canGoBack())
+	setEnabled(w.nextBtn, !w.busy && w.ready)
 }
 
-func (w *SignWizard) removeLastStep() {
-	n := len(w.steps)
-	if n == 0 {
+func setEnabled(btn *widget.Button, enabled bool) {
+	if enabled {
+		btn.Enable()
+	} else {
+		btn.Disable()
+	}
+}
+
+// push makes next the current step. The step that was current stays on screen.
+func (w *SignWizard) push(next step) {
+	if w.closed {
 		return
 	}
 
-	if n <= len(w.containers) {
-		w.stepsBox.Remove(w.containers[n-1])
-		w.containers = w.containers[:n-1]
+	if prev := w.current(); prev != nil {
+		prev.leave(forward)
 	}
 
-	w.steps = w.steps[:n-1]
-	w.stepsBox.Refresh()
-}
-
-func (w *SignWizard) appendStep(step wizardStep) {
-	c := step.activate()
 	spacer := widgets.NewSpacer()
 	spacer.SetMinWidth(30)
-	wrapper := container.New(layout.NewVBoxLayout(), c, spacer)
-	w.steps = append(w.steps, step)
-	w.containers = append(w.containers, wrapper)
-	w.stepsBox.Add(wrapper)
+	box := container.New(layout.NewVBoxLayout(), next.view(), spacer)
+
+	w.stack = append(w.stack, stackEntry{next, box})
+	w.stepsBox.Add(box)
+
+	w.enterCurrent(forward)
+}
+
+// enterCurrent lets the top step know that it is current.
+func (w *SignWizard) enterCurrent(from direction) {
+	w.ready = false
+	w.current().enter(from)
+	w.refreshButtons()
 	w.stepsBox.Refresh()
 }
 
 func (w *SignWizard) goBack() {
-	if w.busy {
+	if w.busy || !w.canGoBack() {
 		return
 	}
 
-	current := w.currentStepIdx()
-	if current <= 0 {
-		return
-	}
+	last := w.stack[len(w.stack)-1]
+	w.stack = w.stack[:len(w.stack)-1]
 
-	if current >= 4 {
-		// Leaving signing mode: go back to cert selection, keep session open.
-		for w.currentStepIdx() >= 4 {
-			w.removeLastStep()
-		}
+	last.step.leave(backward)
+	w.stepsBox.Remove(last.box)
 
-		// Reactivate certStep (index 3) — re-enables the select in place.
-		w.steps[3].activate()
-		w.nextBtn.SetText(w.t("xmlSign.next"))
-		if w.selectedCertIdx >= 0 {
-			w.nextBtn.Enable()
-		} else {
-			w.nextBtn.Disable()
-		}
-		w.backBtn.Enable()
-		w.stepsBox.Refresh()
-		return
-	}
-
-	// Steps 1, 2, or 3: remove current, reactivate previous.
-	w.removeLastStep()
-	n := len(w.steps)
-	if n > 0 {
-		w.steps[n-1].activate()
-	}
-
-	switch w.currentStepIdx() {
-	case 0:
-		w.session = nil
-		w.nextBtn.SetText(w.t("xmlSign.next"))
-		if w.selectedVendorIdx >= 0 {
-			w.nextBtn.Enable()
-		} else {
-			w.nextBtn.Disable()
-		}
-		w.backBtn.Disable()
-	case 1:
-		w.selectedSlotIdx = -1
-		w.nextBtn.SetText(w.t("xmlSign.next"))
-		w.nextBtn.Disable()
-		w.backBtn.Enable()
-	case 2:
-		// Close the PKCS#11 session but keep the module context alive so the
-		// user can re-enter the PIN and log in again without restarting.
-		if w.session != nil {
-			w.session.CloseSession()
-		}
-		w.certs = nil
-		w.selectedCertIdx = -1
-		w.nextBtn.SetText(w.t("xmlSign.next"))
-		if w.pinEntry != nil && w.pinEntry.Text != "" {
-			w.nextBtn.Enable()
-		} else {
-			w.nextBtn.Disable()
-		}
-		w.backBtn.Enable()
-	}
-
-	w.stepsBox.Refresh()
+	w.enterCurrent(backward)
 }
 
 func (w *SignWizard) goNext() {
-	if w.busy {
+	cur := w.current()
+	if cur == nil || w.busy || !w.ready {
 		return
 	}
 
-	step := w.steps[w.currentStepIdx()]
+	// A non-nil error always means "stay on this step".
+	if err := cur.advance(); err != nil {
+		w.report(err)
+	}
+}
 
-	// A non-nil error always means "stay on this step". An empty message is
-	// used by steps that aren't ready to be completed (nothing selected yet),
-	// which needs no explanation.
-	if err := step.complete(); err != nil {
-		if err.err != nil {
-			logger.Error(err.err)
-		}
+// close ends the wizard: every step, starting with the current one, is told to
+// release what it holds. Late callbacks of background work find no current
+// step and do nothing.
+func (w *SignWizard) close() {
+	w.closed = true
 
-		if err.msg != "" && w.onStatusMsg != nil {
-			w.onStatusMsg(w.t(err.msg))
-		}
-
-		return
+	for len(w.stack) > 0 {
+		last := w.stack[len(w.stack)-1]
+		w.stack = w.stack[:len(w.stack)-1]
+		last.step.leave(closing)
 	}
 
-	switch w.currentStepIdx() {
-	case 0:
-		w.nextBtn.Disable()
-		w.backBtn.Enable()
-		w.appendStep(&slotStep{})
-	case 1:
-		w.nextBtn.Disable()
-		w.backBtn.Enable()
-		w.appendStep(&loginStep{})
-	case 2:
-		// loginStep.complete() starts an async goroutine that appends certStep
-		// on success; nothing else to do here.
-	case 3:
-		// certStep completed: add the sign step.
-		w.nextBtn.Disable()
-		w.backBtn.Enable()
-		w.appendStep(&signStep{})
-	}
+	w.ready = false
+	w.refreshButtons()
 }

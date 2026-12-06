@@ -5,53 +5,60 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
+// certStep lets the user choose the certificate to sign with.
 type certStep struct {
-	certSelect *widget.Select
+	w       *SignWizard
+	session tokenSession
+	certs   []pkcs11.NamedCert
+
+	picker *widget.Select
 }
 
-func (c *certStep) activate() *fyne.Container {
-	if c.certSelect == nil {
-		gWizard.selectedCertIdx = -1
+func newCertStep(w *SignWizard, session tokenSession, certs []pkcs11.NamedCert) *certStep {
+	c := &certStep{w: w, session: session, certs: certs}
 
-		// Labels are unique, so SelectedIndex identifies the chosen
-		// certificate even when several have the same name.
-		c.certSelect = widget.NewSelect(certLabels(gWizard.certs), nil)
-		c.certSelect.PlaceHolder = gWizard.t("xmlSign.step.selectCert")
-		c.certSelect.OnChanged = func(_ string) {
-			idx := c.certSelect.SelectedIndex()
-			gWizard.selectedCertIdx = idx
-
-			if idx >= 0 {
-				gWizard.nextBtn.Enable()
-			} else {
-				gWizard.nextBtn.Disable()
-			}
-		}
-
-		// The certificate decides in whose name the document is signed, so
-		// with more than one the user has to choose explicitly instead of
-		// getting a default they may not notice.
-		if len(c.certSelect.Options) == 1 {
-			c.certSelect.SetSelectedIndex(0)
-		}
+	c.picker = widget.NewSelect(certLabels(certs), nil)
+	c.picker.PlaceHolder = w.t("xmlSign.step.selectCert")
+	c.picker.OnChanged = func(_ string) {
+		w.setReady(c.picker.SelectedIndex() >= 0)
 	}
 
-	// When the user comes back from the signing step, the choice stays.
-	c.certSelect.Enable()
-
-	return container.New(layout.NewVBoxLayout(), c.certSelect)
+	return c
 }
 
-func (c *certStep) complete() *stepError {
-	if gWizard.selectedCertIdx < 0 || gWizard.selectedCertIdx >= len(gWizard.certs) {
-		return &stepError{"", nil}
+func (c *certStep) oneWay() bool { return false }
+
+func (c *certStep) view() fyne.CanvasObject {
+	return container.New(layout.NewVBoxLayout(), c.picker)
+}
+
+func (c *certStep) enter(from direction) {
+	if from == forward && len(c.certs) == 1 {
+		c.picker.SetSelectedIndex(0)
 	}
-	c.certSelect.Disable()
+
+	c.picker.Enable()
+
+	c.w.setReady(c.picker.SelectedIndex() >= 0)
+}
+
+func (c *certStep) leave(to direction) {
+	if to == forward {
+		c.picker.Disable()
+	}
+}
+
+func (c *certStep) advance() *stepError {
+	idx := c.picker.SelectedIndex()
+	if idx < 0 {
+		return notReady()
+	}
+
+	c.w.push(newSignStep(c.w, c.session, c.certs[idx]))
+
 	return nil
-}
-
-func (c *certStep) revert() {
-	gWizard.selectedCertIdx = -1
 }

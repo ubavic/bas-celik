@@ -9,57 +9,76 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/ubavic/bas-celik/v2/internal/logger"
+	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
+// slotStep lets the user choose the reader (slot) with the token.
 type slotStep struct {
+	w       *SignWizard
+	vendor  pkcs11.CardVendor
+	session tokenSession
+
 	slotSelect    *widget.Select
 	refreshButton *widget.Button
+
+	// slotIds are the ids of the listed slots, in the order of the options.
+	slotIds []uint
 
 	// loadGen identifies the most recent slot listing. Only that one may
 	// update the step; older ones finish late and are dropped.
 	loadGen int
 }
 
-func (s *slotStep) activate() *fyne.Container {
-	if s.slotSelect == nil {
-		s.slotSelect = widget.NewSelect(nil, nil)
-		s.slotSelect.PlaceHolder = gWizard.t("xmlSign.step.selectSlot")
-		s.slotSelect.OnChanged = func(_ string) {
-			idx := s.slotSelect.SelectedIndex()
-			gWizard.selectedSlotIdx = idx
+func newSlotStep(w *SignWizard, vendor pkcs11.CardVendor, session tokenSession) *slotStep {
+	s := &slotStep{w: w, vendor: vendor, session: session}
 
-			if idx >= 0 {
-				gWizard.nextBtn.Enable()
-			} else {
-				gWizard.nextBtn.Disable()
-			}
-		}
+	s.slotSelect = widget.NewSelect(nil, nil)
+	s.slotSelect.PlaceHolder = w.t("xmlSign.step.selectSlot")
+	s.slotSelect.OnChanged = func(_ string) {
+		w.setReady(s.selected() >= 0)
 	}
-	s.slotSelect.Disable()
 
-	if s.refreshButton == nil {
-		s.refreshButton = widget.NewButton(gWizard.t("xmlSign.refresh"), s.loadSlots)
-	}
-	s.refreshButton.Disable()
+	s.refreshButton = widget.NewButton(w.t("xmlSign.refresh"), s.loadSlots)
 
-	s.loadSlots()
+	return s
+}
 
+func (s *slotStep) oneWay() bool { return false }
+
+func (s *slotStep) view() fyne.CanvasObject {
 	return container.New(layout.NewHBoxLayout(), s.slotSelect, s.refreshButton)
 }
 
-// loadSlots lists the slots in the background. It must be called on the UI
-// goroutine.
-func (s *slotStep) loadSlots() {
-	session := gWizard.session
-	if session == nil {
-		return
+// selected returns the index of the chosen slot in slotIds, or -1.
+func (s *slotStep) selected() int {
+	idx := s.slotSelect.SelectedIndex()
+	if idx >= len(s.slotIds) {
+		return -1
 	}
 
-	// Remember the chosen slot, to keep it selected if it is still there.
+	return idx
+}
+
+// enter lists the slots again each time, because the tokens may have changed
+// while the user was away.
+func (s *slotStep) enter(_ direction) {
+	s.loadSlots()
+}
+
+func (s *slotStep) leave(to direction) {
+	if to == forward {
+		s.slotSelect.Disable()
+		s.refreshButton.Disable()
+	}
+}
+
+// loadSlots lists the slots in the background.
+func (s *slotStep) loadSlots() {
 	var previousId uint
-	hasPrevious := gWizard.selectedSlotIdx >= 0 && gWizard.selectedSlotIdx < len(gWizard.slotIds)
+	idx := s.selected()
+	hasPrevious := idx >= 0
 	if hasPrevious {
-		previousId = gWizard.slotIds[gWizard.selectedSlotIdx]
+		previousId = s.slotIds[idx]
 	}
 
 	s.loadGen++
@@ -67,54 +86,49 @@ func (s *slotStep) loadSlots() {
 
 	s.slotSelect.Disable()
 	s.refreshButton.Disable()
-	gWizard.nextBtn.Disable()
+	s.w.setReady(false)
 
-	go func() {
-		slotIds, slotNames, err := session.ListSlots()
+	var (
+		slotIds   []uint
+		slotNames []string
+		err       error
+	)
 
-		fyne.Do(func() {
-			s.applySlots(gen, slotIds, slotNames, err, previousId, hasPrevious)
-		})
-	}()
+	s.w.env.async(
+		func() { slotIds, slotNames, err = s.session.ListSlots() },
+		func() { s.applySlots(gen, slotIds, slotNames, err, previousId, hasPrevious) },
+	)
 }
 
-// applySlots shows the result of a slot listing. It runs on the UI goroutine.
+// applySlots shows the result of a slot listing.
 func (s *slotStep) applySlots(gen int, slotIds []uint, slotNames []string, err error, previousId uint, hasPrevious bool) {
-	// The wizard can be gone (window closed), the user can have left the step,
-	// or a newer listing can have been started.
-	if gWizard == nil || s.loadGen != gen || !gWizard.isCurrent(s) {
+	if !s.w.isCurrent(s) || s.loadGen != gen {
 		return
 	}
 
 	s.refreshButton.Enable()
 
 	if err != nil || len(slotIds) == 0 {
-		gWizard.slotIds = nil
-		gWizard.slotNames = nil
-		gWizard.selectedSlotIdx = -1
+		s.slotIds = nil
 
 		s.slotSelect.Options = nil
 		s.slotSelect.ClearSelected()
 		s.slotSelect.Disable()
-		gWizard.nextBtn.Disable()
+		s.w.setReady(false)
 
-		msg := gWizard.t("error.noReader")
+		msg := s.w.t("error.noReader")
 		if err != nil {
 			logger.Error(err)
 			msg += ": " + err.Error()
 		}
 
-		if gWizard.onStatusMsg != nil {
-			gWizard.onStatusMsg(msg)
-		}
+		s.w.showStatus(msg)
 
 		return
 	}
 
-	gWizard.slotIds = slotIds
-	gWizard.slotNames = slotNames
+	s.slotIds = slotIds
 
-	// Unique labels: two identical readers must stay distinguishable.
 	s.slotSelect.Options = uniqueLabels(slotNames)
 	s.slotSelect.Enable()
 
@@ -127,21 +141,16 @@ func (s *slotStep) applySlots(gen int, slotIds []uint, slotNames []string, err e
 	}
 
 	s.slotSelect.SetSelectedIndex(selected)
+	s.w.setReady(true)
 }
 
-func (s *slotStep) complete() *stepError {
-	if gWizard.selectedSlotIdx < 0 || gWizard.selectedSlotIdx >= len(gWizard.slotIds) {
-		return &stepError{"", nil}
+func (s *slotStep) advance() *stepError {
+	idx := s.selected()
+	if idx < 0 {
+		return notReady()
 	}
 
-	s.slotSelect.DisableableWidget.Disable()
-	s.refreshButton.DisableableWidget.Disable()
+	s.w.push(newLoginStep(s.w, s.vendor, s.session, int(s.slotIds[idx])))
 
 	return nil
-}
-
-func (s *slotStep) revert() {
-	gWizard.selectedSlotIdx = -1
-	gWizard.slotIds = nil
-	gWizard.slotNames = nil
 }

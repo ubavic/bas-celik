@@ -1,39 +1,50 @@
 package docSigning
 
 import (
-	"errors"
 	"io"
 	"path/filepath"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 	"github.com/ubavic/bas-celik/v2/internal/xmlsign"
 )
 
+// signStep signs files with the chosen certificate. It is the last step.
 type signStep struct {
+	w       *SignWizard
+	session tokenSession
+	cert    pkcs11.NamedCert
+
 	signBtn *widget.Button
-	wrapper *fyne.Container
 }
 
-func (s *signStep) activate() *fyne.Container {
-	if s.signBtn == nil {
-		s.signBtn = widget.NewButton(gWizard.t("xmlSign.signFile"), s.openFile)
-		s.signBtn.Importance = widget.HighImportance
-	} else {
-		s.signBtn.Enable()
-	}
+func newSignStep(w *SignWizard, session tokenSession, cert pkcs11.NamedCert) *signStep {
+	s := &signStep{w: w, session: session, cert: cert}
 
-	if s.wrapper == nil {
-		s.wrapper = container.New(layout.NewVBoxLayout(), s.signBtn)
-	}
+	s.signBtn = widget.NewButton(w.t("xmlSign.signFile"), s.openFile)
+	s.signBtn.Importance = widget.HighImportance
 
-	return s.wrapper
+	return s
 }
+
+func (s *signStep) oneWay() bool { return false }
+
+func (s *signStep) view() fyne.CanvasObject {
+	return container.New(layout.NewVBoxLayout(), s.signBtn)
+}
+
+// enter doesn't announce readiness: there is no step after this one.
+func (s *signStep) enter(_ direction) {
+	s.signBtn.Enable()
+}
+
+func (s *signStep) leave(_ direction) {}
+
+func (s *signStep) advance() *stepError { return notReady() }
 
 // begin starts signing a file. The whole sequence (choosing the file, signing
 // and saving the result) is one busy period: going Back in between would close
@@ -41,34 +52,33 @@ func (s *signStep) activate() *fyne.Container {
 // gone.
 func (s *signStep) begin() {
 	s.signBtn.Disable()
-	gWizard.beginBusy()
+	s.w.beginBusy()
 }
 
 // finish ends the busy period, however the sequence ended.
 func (s *signStep) finish() {
-	s.signBtn.Enable()
-
-	if gWizard == nil {
+	if !s.w.isCurrent(s) {
 		return
 	}
 
-	gWizard.endBusy()
-	gWizard.backBtn.Enable()
+	s.signBtn.Enable()
+	s.w.endBusy()
 }
 
 // fail reports the error and ends the busy period.
 func (s *signStep) fail(err error) {
-	if gWizard != nil && gWizard.onStatusMsg != nil {
-		gWizard.onStatusMsg(gWizard.t("xmlSign.signError") + ": " + err.Error())
+	if !s.w.isCurrent(s) {
+		return
 	}
 
+	s.w.showStatus(s.w.t("xmlSign.signError") + ": " + err.Error())
 	s.finish()
 }
 
 func (s *signStep) openFile() {
 	s.begin()
 
-	fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
+	s.w.env.pickFile(func(reader fyne.URIReadCloser, err error) {
 		if err != nil || reader == nil {
 			s.finish()
 			return
@@ -82,30 +92,25 @@ func (s *signStep) openFile() {
 		}
 
 		s.signAsync(data, filepath.Base(reader.URI().Path()))
-	}, gWizard.window)
-
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".xml"}))
-	fd.Show()
+	})
 }
 
 func (s *signStep) signAsync(xmlBytes []byte, xmlFileName string) {
-	certIdx := gWizard.selectedCertIdx
-	if certIdx < 0 || certIdx >= len(gWizard.certs) {
-		s.fail(errors.New("no certificate selected"))
-		return
-	}
-
-	cert := gWizard.certs[certIdx]
 	signer := &pkcs11Signer{
-		session: gWizard.session,
-		certId:  cert.Id,
-		cert:    cert.Certificate,
+		session: s.session,
+		certId:  s.cert.Id,
+		cert:    s.cert.Certificate,
 	}
 
-	go func() {
-		result, err := xmlsign.SignXMLBytes(xmlBytes, signer, cert.Certificate)
-		fyne.Do(func() {
-			if gWizard == nil {
+	var (
+		result string
+		err    error
+	)
+
+	s.w.env.async(
+		func() { result, err = xmlsign.SignXMLBytes(xmlBytes, signer, s.cert.Certificate) },
+		func() {
+			if !s.w.isCurrent(s) {
 				return
 			}
 
@@ -115,12 +120,12 @@ func (s *signStep) signAsync(xmlBytes []byte, xmlFileName string) {
 			}
 
 			s.saveFile(result, xmlFileName)
-		})
-	}()
+		},
+	)
 }
 
 func (s *signStep) saveFile(signedXML, xmlFileName string) {
-	fd := dialog.NewFileSave(func(writer fyne.URIWriteCloser, err error) {
+	s.w.env.saveFile("signed_"+xmlFileName, func(writer fyne.URIWriteCloser, err error) {
 		defer s.finish()
 
 		if err != nil || writer == nil {
@@ -129,21 +134,10 @@ func (s *signStep) saveFile(signedXML, xmlFileName string) {
 		defer writer.Close()
 
 		if _, writeErr := writer.Write([]byte(signedXML)); writeErr != nil {
-			if gWizard.onStatusMsg != nil {
-				gWizard.onStatusMsg(gWizard.t("xmlSign.signError") + ": " + writeErr.Error())
-			}
+			s.w.showStatus(s.w.t("xmlSign.signError") + ": " + writeErr.Error())
 			return
 		}
 
-		if gWizard.onStatusMsg != nil {
-			gWizard.onStatusMsg(gWizard.t("xmlSign.xmlSaved"))
-		}
-	}, gWizard.window)
-
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".xml"}))
-	fd.SetFileName("signed_" + xmlFileName)
-	fd.Show()
+		s.w.showStatus(s.w.t("xmlSign.xmlSaved"))
+	})
 }
-
-func (s *signStep) complete() *stepError { return nil }
-func (s *signStep) revert()              {}

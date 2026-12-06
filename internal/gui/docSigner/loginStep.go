@@ -8,44 +8,58 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
+
 	"github.com/ubavic/bas-celik/v2/internal/logger"
 	"github.com/ubavic/bas-celik/v2/internal/pkcs11"
 )
 
+// loginStep asks for the PIN and logs in to the token. It owns the open
+// session: it is opened by this step, and closed when the user comes back to the
+// step, goes back from it, or when the wizard is closed.
 type loginStep struct {
+	w       *SignWizard
+	vendor  pkcs11.CardVendor
+	session tokenSession
+	slotId  int
+
 	pinEntry   *widget.Entry
 	pinWarning *widget.Label
 	errLabel   *widget.Label
 }
 
-func (l *loginStep) activate() *fyne.Container {
-	if l.pinEntry == nil {
-		l.pinEntry = widget.NewPasswordEntry()
-		l.pinEntry.PlaceHolder = gWizard.t("xmlSign.step.login")
-		l.pinEntry.OnChanged = func(s string) {
-			if s != "" {
-				gWizard.nextBtn.Enable()
-			} else {
-				gWizard.nextBtn.Disable()
-			}
-		}
-		l.pinEntry.OnSubmitted = func(_ string) {
-			if gWizard.isCurrent(l) && !gWizard.nextBtn.Disabled() {
-				gWizard.goNext()
-			}
+func newLoginStep(w *SignWizard, vendor pkcs11.CardVendor, session tokenSession, slotId int) *loginStep {
+	l := &loginStep{w: w, vendor: vendor, session: session, slotId: slotId}
+
+	l.pinEntry = widget.NewPasswordEntry()
+	l.pinEntry.PlaceHolder = w.t("xmlSign.step.login")
+	l.pinEntry.OnChanged = func(pin string) {
+		w.setReady(pin != "")
+	}
+	l.pinEntry.OnSubmitted = func(_ string) {
+		if w.isCurrent(l) {
+			w.goNext()
 		}
 	}
 
-	if l.pinWarning == nil {
-		l.pinWarning = widget.NewLabel(gWizard.t("xmlSign.pinWarning"))
-		l.pinWarning.Importance = widget.DangerImportance
+	l.pinWarning = widget.NewLabel(w.t("xmlSign.pinWarning"))
+	l.pinWarning.Importance = widget.DangerImportance
+
+	l.errLabel = widget.NewLabel("")
+
+	return l
+}
+
+func (l *loginStep) oneWay() bool { return false }
+
+func (l *loginStep) view() fyne.CanvasObject {
+	return container.New(layout.NewVBoxLayout(), l.pinEntry, l.pinWarning, l.errLabel)
+}
+
+func (l *loginStep) enter(from direction) {
+	if from == backward {
+		l.logout()
 	}
 
-	if l.errLabel == nil {
-		l.errLabel = widget.NewLabel("")
-	}
-
-	gWizard.pinEntry = l.pinEntry
 	l.pinEntry.SetText("")
 	l.pinEntry.Enable()
 
@@ -53,76 +67,73 @@ func (l *loginStep) activate() *fyne.Container {
 
 	l.errLabel.SetText("")
 	l.errLabel.Hide()
-	gWizard.loginErr = l.errLabel
 
-	gWizard.nextBtn.Disable()
-
-	return container.New(layout.NewVBoxLayout(), l.pinEntry, l.pinWarning, l.errLabel)
+	l.w.setReady(false)
 }
 
-func (l *loginStep) complete() *stepError {
-	if l.pinEntry == nil || l.pinEntry.Text == "" {
-		return &stepError{"", nil}
-	}
-
-	slotIdx := gWizard.selectedSlotIdx
-	if gWizard.session == nil || slotIdx < 0 || slotIdx >= len(gWizard.slotIds) || gWizard.selectedVendorIdx < 0 {
-		return &stepError{"", nil}
-	}
-
-	// Everything the background work needs is read here, on the UI goroutine.
-	pin := l.pinEntry.Text
-	slotId := int(gWizard.slotIds[slotIdx])
-	session := gWizard.session
-	vendor := gWizard.loadedVendors[gWizard.selectedVendorIdx]
-
-	l.pinEntry.SetText("XXXXXXXX")
-	l.pinEntry.DisableableWidget.Disable()
-
-	gWizard.beginBusy()
-	if l.errLabel != nil {
+func (l *loginStep) leave(to direction) {
+	switch to {
+	case forward:
 		l.errLabel.Hide()
+		l.pinWarning.Hide()
+	default:
+		l.logout()
+	}
+}
+
+func (l *loginStep) logout() {
+	if err := l.session.CloseSession(); err != nil {
+		logger.Error(err)
+	}
+}
+
+func (l *loginStep) advance() *stepError {
+	pin := l.pinEntry.Text
+	if pin == "" {
+		return notReady()
 	}
 
-	go func() {
-		// The PKCS#11 calls are slow, so they stay off the Fyne goroutine;
-		// only the widget updates below are queued with fyne.Do.
-		certs, failure := loginAndListCertificates(session, pin, slotId, vendor)
+	l.w.beginBusy()
 
-		fyne.Do(func() {
-			if gWizard == nil {
-				return
-			}
+	l.pinEntry.SetText("XXXXXXXX") // Hides the length of the PIN while it's checked.
+	l.pinEntry.Disable()
+	l.errLabel.Hide()
 
-			gWizard.endBusy()
+	var (
+		certs   []pkcs11.NamedCert
+		failure *loginFailure
+	)
 
-			if failure != nil {
-				logger.Error(failure.cause)
-				l.showError(gWizard.t(failure.msgKey))
-
-				l.pinEntry.DisableableWidget.Enable()
-				l.pinEntry.SetText("")
-				gWizard.backBtn.Enable()
-				return
-			}
-
-			gWizard.certs = certs
-			if l.errLabel != nil {
-				l.errLabel.Hide()
-			}
-			if l.pinWarning != nil {
-				l.pinWarning.Hide()
-			}
-
-			gWizard.nextBtn.SetText(gWizard.t("xmlSign.next"))
-			gWizard.nextBtn.Disable()
-			gWizard.backBtn.Enable()
-
-			gWizard.appendStep(&certStep{})
-		})
-	}()
+	l.w.env.async(
+		// The PKCS#11 calls are slow, so they stay off the UI goroutine.
+		func() { certs, failure = loginAndListCertificates(l.session, pin, l.slotId, l.vendor) },
+		func() { l.loggedIn(certs, failure) },
+	)
 
 	return nil
+}
+
+// loggedIn handles the result of the login.
+func (l *loginStep) loggedIn(certs []pkcs11.NamedCert, failure *loginFailure) {
+	if !l.w.isCurrent(l) {
+		return
+	}
+
+	l.w.endBusy()
+
+	if failure != nil {
+		logger.Error(failure.cause)
+
+		l.errLabel.SetText(l.w.t(failure.msgKey))
+		l.errLabel.Show()
+
+		l.pinEntry.Enable()
+		l.pinEntry.SetText("")
+
+		return
+	}
+
+	l.w.push(newCertStep(l.w, l.session, certs))
 }
 
 type loginFailure struct {
@@ -134,7 +145,7 @@ type loginFailure struct {
 // that can be used for signing. If it fails after the login succeeded, it logs
 // out again, so that the keys aren't left unlocked while the user is told that
 // nothing worked.
-func loginAndListCertificates(session *pkcs11.PkcsModuleSession, pin string, slotId int, vendor pkcs11.CardVendor) ([]pkcs11.NamedCert, *loginFailure) {
+func loginAndListCertificates(session tokenSession, pin string, slotId int, vendor pkcs11.CardVendor) ([]pkcs11.NamedCert, *loginFailure) {
 	err := session.OpenSessionAndLogin(pin, slotId)
 	if err != nil {
 		return nil, &loginFailure{msgKey: loginErrorKey(err), cause: err}
@@ -162,18 +173,4 @@ func loginAndListCertificates(session *pkcs11.PkcsModuleSession, pin string, slo
 	}
 
 	return candidates, nil
-}
-
-func (l *loginStep) showError(msg string) {
-	if l.errLabel == nil {
-		return
-	}
-	l.errLabel.SetText(msg)
-	l.errLabel.Show()
-	l.errLabel.Refresh()
-}
-
-func (l *loginStep) revert() {
-	gWizard.loginErr = nil
-	gWizard.pinEntry = nil
 }
