@@ -2,6 +2,7 @@ package docSigning
 
 import (
 	"io"
+	"os"
 	"path/filepath"
 
 	"fyne.io/fyne/v2"
@@ -19,7 +20,8 @@ type signStep struct {
 	session tokenSession
 	cert    pkcs11.NamedCert
 
-	signBtn *widget.Button
+	signBtn   *widget.Button
+	dragLabel *widget.Label
 }
 
 func newSignStep(w *SignWizard, session tokenSession, cert pkcs11.NamedCert) *signStep {
@@ -28,23 +30,70 @@ func newSignStep(w *SignWizard, session tokenSession, cert pkcs11.NamedCert) *si
 	s.signBtn = widget.NewButton(w.t("xmlSign.signFile"), s.openFile)
 	s.signBtn.Importance = widget.HighImportance
 
+	s.dragLabel = widget.NewLabel(w.t("xmlSign.dragFile"))
+	s.dragLabel.Alignment = fyne.TextAlignCenter
+
 	return s
 }
 
 func (s *signStep) oneWay() bool { return false }
 
 func (s *signStep) view() fyne.CanvasObject {
-	return container.New(layout.NewVBoxLayout(), s.signBtn)
+	return container.New(layout.NewVBoxLayout(), s.signBtn, s.dragLabel)
 }
 
-// enter doesn't announce readiness: there is no step after this one.
 func (s *signStep) enter(_ direction) {
+	s.w.env.window.SetOnDropped(s.onFileDrop)
+
 	s.signBtn.Enable()
 }
 
-func (s *signStep) leave(_ direction) {}
+func (s *signStep) leave(_ direction) {
+	s.w.env.window.SetOnDropped(func(p fyne.Position, u []fyne.URI) {})
+}
 
 func (s *signStep) advance() *stepError { return notReady() }
+
+func (s *signStep) onFileDrop(p fyne.Position, u []fyne.URI) {
+	s.begin()
+
+	filesForSign := make([]string, 0, len(u))
+
+	for _, fileURI := range u {
+		if fileURI.Extension() != ".xml" {
+			continue
+		}
+
+		if fileURI.Scheme() != "file" {
+			continue
+		}
+
+		filesForSign = append(filesForSign, fileURI.Path())
+	}
+
+	if len(filesForSign) == 0 {
+		s.w.showStatus(s.w.t("xmlSign.noXmlFileChosenError"))
+		s.finish()
+		return
+	}
+
+	// TODO: Implement support for multiple files
+	if len(filesForSign) > 1 {
+		s.w.showStatus(s.w.t("xmlSign.multipleFilesSelectedError"))
+		s.finish()
+		return
+	}
+
+	go func() {
+		xmlBytes, err := os.ReadFile(filesForSign[0])
+		if err != nil {
+			s.fail(err)
+			return
+		}
+
+		s.signAsync(xmlBytes, filepath.Base(filesForSign[0]))
+	}()
+}
 
 // begin starts signing a file. The whole sequence (choosing the file, signing
 // and saving the result) is one busy period: going Back in between would close

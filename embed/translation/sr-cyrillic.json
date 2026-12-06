@@ -219,5 +219,8 @@
   "xmlSign.pinLocked": "PIN је закључан. Откључајте токен пре него што покушате поново.",
   "xmlSign.pinLength": "Токен не прихвата PIN ове дужине.",
   "xmlSign.pinExpired": "PIN је истекао и мора да се промени.",
-  "xmlSign.noValidCert": "На токену нема важећег сертификата за потписивање."
+  "xmlSign.noValidCert": "На токену нема важећег сертификата за потписивање.",
+  "xmlSign.dragFile": "Или превуците XML датотеку на овај прозор.",
+  "xmlSign.noXmlFileChosenError": "Ниједна датотека није XML.",
+  "xmlSign.multipleFilesSelectedError": "Може се потписати само једна XML датотека."
 }

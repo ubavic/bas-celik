@@ -219,5 +219,8 @@
   "xmlSign.pinLocked": "The PIN is locked. Unblock the token before trying again.",
   "xmlSign.pinLength": "The token does not accept a PIN of this length.",
   "xmlSign.pinExpired": "The PIN has expired and must be changed.",
-  "xmlSign.noValidCert": "The token holds no valid certificate for signing."
+  "xmlSign.noValidCert": "The token holds no valid certificate for signing.",
+  "xmlSign.dragFile": "Or drag an XML file onto this window.",
+  "xmlSign.noXmlFileChosenError": "No XML file was dropped.",
+  "xmlSign.multipleFilesSelectedError": "Only one XML file can be signed at a time."
 }

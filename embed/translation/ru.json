@@ -219,5 +219,8 @@
   "xmlSign.pinLocked": "PIN заблокирован. Разблокируйте токен, прежде чем повторить попытку.",
   "xmlSign.pinLength": "Токен не принимает PIN такой длины.",
   "xmlSign.pinExpired": "Срок действия PIN истёк, его необходимо сменить.",
-  "xmlSign.noValidCert": "На токене нет действующего сертификата для подписи."
+  "xmlSign.noValidCert": "На токене нет действующего сертификата для подписи.",
+  "xmlSign.dragFile": "Или перетащите XML-файл в это окно.",
+  "xmlSign.noXmlFileChosenError": "Среди перетащенных файлов нет XML-файла.",
+  "xmlSign.multipleFilesSelectedError": "Можно подписать только один XML-файл."
 }
