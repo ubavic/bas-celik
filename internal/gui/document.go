@@ -114,6 +114,7 @@ func pageMedical(doc *document.MedicalDocument, showDateNote bool) *fyne.Contain
 	insuranceGroup := widgets.NewGroup(t("medical.insuranceInformation"), insuranceRow, insuranceDescriptionF)
 
 	colLeft := container.New(layout.NewVBoxLayout(), generalGroup, insuranceGroup)
+	colLeft.Add(widget.NewButton(t("ui.crypto"), cryptoList))
 
 	carrierNameF := widgets.NewField(t("medical.carrier"), doc.CarrierGivenNameLatin+" "+doc.CarrierFamilyNameLatin, 350)
 	carrierInsurantNumberF := widgets.NewField(t("medical.insuranceNumber"), doc.CarrierInsurantNumber, 170)

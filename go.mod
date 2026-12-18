@@ -11,6 +11,7 @@ require (
 	github.com/moov-io/signedxml v1.4.3
 	github.com/signintech/gopdf v0.38.7
 	github.com/xuri/excelize/v2 v2.11.1
+	go.mozilla.org/pkcs7 v0.10.0
 	golang.org/x/text v0.44.0
 )
 
