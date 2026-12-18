@@ -111,12 +111,20 @@ func TestVehicleAuthorities(t *testing.T) {
 		}
 		return cert
 	}
-	root := parse(vehicleRoot, "6dca4ab9cabd18e5cb0023054316abf78c99b531b2e3aa103109afb9dfa836d4")
-	issuer := parse(vehicleIssuer, "5d71c57ba744ffdfd532c7914193a7e1264f2e97d890d69595edab2f623544f1")
-	if err := issuer.CheckSignatureFrom(root); err != nil {
-		t.Fatal(err)
+	root := parse(vehicleRoot4, "6dca4ab9cabd18e5cb0023054316abf78c99b531b2e3aa103109afb9dfa836d4")
+	issuer := parse(vehicleIssuer4, "5d71c57ba744ffdfd532c7914193a7e1264f2e97d890d69595edab2f623544f1")
+	check := func(root, issuer *x509.Certificate) {
+		t.Helper()
+		roots := x509.NewCertPool()
+		roots.AddCert(root)
+		if _, err := issuer.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+			t.Fatal(err)
+		}
+		if verifyRegistrationChain(issuer) == nil {
+			t.Fatal("accepted CA as a document signer")
+		}
 	}
-	if verifyRegistrationChain(issuer) == nil {
-		t.Fatal("accepted CA as a document signer")
-	}
+	check(root, issuer)
+	check(parse(vehicleRoot3, "68c197522983366a263a5e3bf45e672df509adf794b9eb1e9314d7487573df1f"),
+		parse(vehicleIssuer3, "df9f1f1f4844119d9ef60fec211e19a44e8fd652013299be0533a5b12ee606f0"))
 }
