@@ -111,7 +111,8 @@ func pageMedical(doc *document.MedicalDocument, showDateNote bool) *fyne.Contain
 	insuranceRow := container.New(layout.NewHBoxLayout(), insuranceBasisF, insuranceStartDateF)
 
 	insuranceDescriptionF := widgets.NewField(t("medical.insuranceDescription"), doc.InsuranceDescription, 350)
-	insuranceGroup := widgets.NewGroup(t("medical.insuranceInformation"), insuranceRow, insuranceDescriptionF)
+	branchF := widgets.NewField(t("medical.insurerBranch"), doc.InsurerBranch, 350)
+	insuranceGroup := widgets.NewGroup(t("medical.insuranceInformation"), insuranceRow, insuranceDescriptionF, branchF)
 
 	colLeft := container.New(layout.NewVBoxLayout(), generalGroup, insuranceGroup)
 
