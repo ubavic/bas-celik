@@ -208,7 +208,7 @@ func pageVehicle(doc *document.VehicleDocument) *fyne.Container {
 
 	ownerGroup := widgets.NewGroup(t("vehicle.ownerInformation"), userWidgets...)
 
-	colLeft := container.New(layout.NewVBoxLayout(), documentGroup, ownerGroup)
+	colLeft := container.New(layout.NewVBoxLayout(), documentGroup, ownerGroup, widget.NewButton(t("ui.crypto"), cryptoList))
 
 	registrationNumberF := widgets.NewField(t("vehicle.registrationNumberOfVehicle"), doc.RegistrationNumberOfVehicle, 220)
 	dateOfFirstRegistrationF := widgets.NewField(t("vehicle.dateOfFirstRegistration"), doc.DateOfFirstRegistration, 220)
