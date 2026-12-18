@@ -46,6 +46,7 @@ func useTestShell(t *testing.T) (shell *Shell, fetches *int, fail *bool) {
 		}
 
 		doc.ValidUntil = retrievedDate
+		doc.InsurerBranch = "Ispostava Stari Grad"
 
 		if *fail {
 			return errors.New("offline")
@@ -166,6 +167,10 @@ func TestWithRetrievedValidUntilNeverChangesTheOriginal(t *testing.T) {
 
 	if original.ValidUntil != cardDate {
 		t.Errorf("the original document was changed to %q", original.ValidUntil)
+	}
+
+	if updated.InsurerBranch != "Ispostava Stari Grad" || original.InsurerBranch != "" {
+		t.Error("the retrieved branch should only appear on the updated document")
 	}
 
 	if updated == original {

@@ -248,6 +248,9 @@ func (doc *MedicalDocument) BuildPdf() (data []byte, fileName string, retErr err
 	putData("Датум почетка осигурања:", doc.InsuranceStartDate)
 
 	putData("Опис:", doc.InsuranceDescription)
+	if doc.InsurerBranch != "" {
+		putData("Филијала:", doc.InsurerBranch)
+	}
 
 	section("Подаци о обвезнику плаћања доприноса")
 
@@ -287,6 +290,7 @@ func (doc *MedicalDocument) formatFilename() string {
 	return strings.ToLower(doc.GivenNameLatin + "_" + doc.FamilyNameLatin)
 }
 
+// UpdateValidUntilDateFromRfzo refreshes the validity date and, when provided, the RFZO branch.
 func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo(ctx context.Context) error {
 	if len([]rune(doc.CardId)) != 11 {
 		return ErrInvalidCardNo
@@ -312,6 +316,11 @@ func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo(ctx context.Context) er
 
 	resp, err := rfzoClient.Do(req)
 	if err != nil {
+		// The URL in http.Client errors includes the card number and LBO.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
 		return fmt.Errorf("requesting: %w", err)
 	}
 
@@ -326,31 +335,44 @@ func (doc *MedicalDocument) UpdateValidUntilDateFromRfzo(ctx context.Context) er
 		return fmt.Errorf("reading response body: %w", err)
 	}
 
-	date, err := ParseValidUntilDateFromRfzoResponse(string(body))
+	return doc.applyRfzoResponse(string(body))
+}
+
+type rfzoRecord struct {
+	ValidUntil string `json:"overena_do_poslednja"`
+	Branch     string `json:"ustanova_naziv"`
+}
+
+func parseRfzoResponse(response string) (rfzoRecord, error) {
+	var records []rfzoRecord
+	if err := json.Unmarshal([]byte(response), &records); err != nil {
+		return rfzoRecord{}, fmt.Errorf("decoding json: %w", err)
+	}
+	if len(records) == 0 || strings.TrimSpace(records[0].ValidUntil) == "" {
+		return rfzoRecord{}, ErrNoDataFound
+	}
+	record := records[0]
+	// The card itself stores the date with a trailing dot, the API omits it.
+	record.ValidUntil = strings.TrimSuffix(strings.TrimSpace(record.ValidUntil), ".") + "."
+	record.Branch = strings.TrimSpace(record.Branch)
+	return record, nil
+}
+
+func (doc *MedicalDocument) applyRfzoResponse(response string) error {
+	record, err := parseRfzoResponse(response)
 	if err != nil {
 		return fmt.Errorf("parsing response: %w", err)
 	}
-
-	doc.ValidUntil = date
-
+	doc.ValidUntil = record.ValidUntil
+	if record.Branch != "" {
+		doc.InsurerBranch = record.Branch
+	}
 	return nil
 }
 
 func ParseValidUntilDateFromRfzoResponse(response string) (string, error) {
-	var records []struct {
-		ValidUntil string `json:"overena_do_poslednja"`
-	}
-
-	if err := json.Unmarshal([]byte(response), &records); err != nil {
-		return "", fmt.Errorf("decoding json: %w", err)
-	}
-
-	if len(records) == 0 || records[0].ValidUntil == "" {
-		return "", ErrNoDataFound
-	}
-
-	// The card itself stores the date with a trailing dot, the API omits it.
-	return strings.TrimSuffix(records[0].ValidUntil, ".") + ".", nil
+	record, err := parseRfzoResponse(response)
+	return record.ValidUntil, err
 }
 
 var rfzoApiKeyRegex = regexp.MustCompile(`['"]X-API-Secret['"]\s*:\s*['"]([^'"]+)['"]`)

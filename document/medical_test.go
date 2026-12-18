@@ -10,6 +10,7 @@ import (
 
 var documentMedical1 = document.MedicalDocument{}
 var documentMedical2 = document.MedicalDocument{
+	InsurerBranch:          "Филијала Ниш",
 	GivenNameLatin:         "Петар",
 	ParentNameLatin:        "Арсеније",
 	FamilyNameLatin:        "Петровић",

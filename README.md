@@ -32,9 +32,9 @@ Baš Čelik može da emulira aplikaciju Smartbox koja se koristi za prijavu na p
 
 ### Podaci o overi zdravstvene knjižice
 
-Podatak o trajanju zdravstvenog osiguranja (*overena do*), ne zapisuje se na knjižicu prilikom overe. Zvanična RFZO aplikacija preuzima ovaj podatak sa web servisa, i zbog toga je ista funkcionalnost implementirana i u Baš Čeliku. Pritiskom na dugme *Ažuriraj*, preuzima se podatak o trajanju osiguranja. Pri ovom preuzimanju šalje se LBO broj i broj zdravstvene kartice.
+Klikom na *Ažuriraj* šaljete LBO i broj zdravstvene kartice RFZO-u. Baš Čelik preuzima datum do kog je kartica overena i naziv filijale. Ako servis ne vrati naziv filijale, zadržava se postojeći podatak.
 
-Ako je u podešavanjima (kartica *E-dokumenta*) uključena stavka *Automatski preuzmi datum overe*, podatak se preuzima čim se kartica očita.
+Ako je u podešavanjima (kartica *E-dokumenta*) uključena stavka *Automatski preuzmi datum overe i naziv filijale*, podaci se preuzimaju čim se kartica očita.
 
 ### Podešavanja
 
@@ -43,7 +43,7 @@ Podešavanja se otvaraju sa dugmetom koje se nalazi u gornjem desnom uglu aplika
 + **Pismo PDF-a** određuje pismo labela u PDF-u lične karte.
 + **Automatsko čuvanje** omogućuje da se PDF dokument automatski sačuva (i otvori u podrazumevanom PDF pregledniku) pri očitavanju kartice.
 + **Lokacija a. čuvanja** označava putanju do postojećeg foldera gde će se PDF dokumenti sačuvati. Mora biti popunjeno da bi automatsko čuvanje radilo.
-+ **Automatski preuzmi datum overe** ako je aktivirano, datum overe zdravstvene knjižice se preuzima sa RFZO portala čim se kartica očita (pogledati *Podaci o overi zdravstvene knjižice*). Podrazumevano je isključeno.
++ **Automatski preuzmi datum overe i naziv filijale** ako je aktivirano, datum overe i naziv filijale preuzimaju se sa RFZO portala čim se kartica očita (pogledati *Podaci o overi zdravstvene knjižice*). Podrazumevano je isključeno.
 + **Pokreni i u pozadini** ako je aktivirano, BašČelik će biti pokrenut kroz system tray.
 
 U okviru podešavanja se može aktivirati i SmartBox mod, kao podesiti putanje ka PKCS#11 modulima.
@@ -62,7 +62,7 @@ Baš Čelik prihvata sledeće opcije:
  + `-list`: lista raspoloživih čitača biće prikazana u konzoli.
  + `-pdf PATH`: grafički interfejs neće biti pokrenut, a sadržaj dokumenta biće direktno sačuvan u PDF datoteku na `PATH` lokaciji.
  + `-reader INDEX`: postavlja odabrani čitač za čitanje podataka. Parametar `INDEX` označava prirodan broj koji je naveden u ispisu `list` komande. Izbor utiče samo na čitanje sa `atr`, `excel`, `pdf` i `json` opcijama.
- + `-rfzoValidUntil`: informacija o trajanju zdravstvenog osiguranja biće preuzeta sa RFZO portala. Ne odnosi se na grafički interfejs niti na ostala dokumenta.
+ + `-rfzoValidUntil`: datum overe i naziv filijale biće preuzeti sa RFZO portala. Ne odnosi se na grafički interfejs niti na ostala dokumenta.
  + `-verbose`: tokom rada aplikacije detalji o greškama biće prikazani u konzoli.
  + `-version`: informacija o verziji programa biće prikazana u konzoli.
 

@@ -20,7 +20,7 @@ func ProcessFlags() (LaunchConfig, bool) {
 	jsonPath := flag.String("json", "", "Set JSON export path")
 	listFlag := flag.Bool("list", false, "List connected readers and exit")
 	pdfPath := flag.String("pdf", "", "Set PDF export path.")
-	getValidUntilFromRfzo := flag.Bool("rfzoValidUntil", false, "Get the valid until date of medical card insurance from the RFZO API. Ignored for other cards")
+	getValidUntilFromRfzo := flag.Bool("rfzoValidUntil", false, "Get the insurance validity date and branch from the RFZO API. Ignored for other cards")
 	verboseFlag := flag.Bool("verbose", false, "Provide additional details in the terminal")
 	versionFlag := flag.Bool("version", false, "Display version information and exit")
 	readerIndex := flag.Uint("reader", 0, "Set reader")
