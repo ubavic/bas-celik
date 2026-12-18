@@ -22,7 +22,7 @@ Kreirani PDF dokument izgleda maksimalno približno dokumentu koji se dobija sa 
 
 ### Kriptografski elementi
 
-Aplikacija dozvoljava čitanje sertifikata sa lične karte kao i promenu PIN-koda. Čitanje sertifikata sa ostalih dokumenata je u planu.
+Aplikacija dozvoljava čitanje sertifikata sa lične karte kao i promenu PIN-koda. Na saobraćajnoj dozvoli možete pregledati i sačuvati sertifikate potpisnika i proveriti RSA potpise fajlova A, B i C. Četvrti fajl nije potpisan. Program zasebno proverava lanac poverenja preko MUP Resursi CA 4 do MUP Root CA 4 koristeći ugrađene [sertifikate MUP-a](https://ca.mup.gov.rs/ca/ca_cyr/start/ca_crl/). Provera se obavlja bez interneta i ne obuhvata proveru opoziva sertifikata.
 
 ### eUprava i ePorezi
 

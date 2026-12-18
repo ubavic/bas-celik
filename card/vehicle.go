@@ -12,9 +12,10 @@ import (
 
 // Represents a smart card that contains a Serbian vehicle document.
 type VehicleCard struct {
-	atr       Atr
-	smartCard Card
-	files     [4][]byte
+	atr        Atr
+	smartCard  Card
+	files      [4][]byte
+	signedData [4][]byte
 }
 
 // Possibly deprecated.
@@ -111,7 +112,7 @@ func (card *VehicleCard) ReadCard() error {
 	var err error
 
 	for i := byte(0); i <= 3; i++ {
-		card.files[int(i)], err = card.ReadFile([]byte{0xD0, i*0x10 + 0x01})
+		card.files[i], card.signedData[i], err = card.readRegistration([]byte{0xD0, i*0x10 + 0x01})
 		if err != nil {
 			return fmt.Errorf("reading document %d file: %w", i, err)
 		}
@@ -191,34 +192,45 @@ func (card *VehicleCard) Atr() Atr {
 }
 
 func (card *VehicleCard) ReadFile(name []byte) ([]byte, error) {
-	output := make([]byte, 0)
+	data, _, err := card.readRegistration(name)
+	return data, err
+}
+
+// Keep the 78 template for signature verification, but expose only the
+// registration template to the existing document parser.
+func (card *VehicleCard) readRegistration(name []byte) ([]byte, []byte, error) {
 
 	_, err := card.selectFile(name)
 	if err != nil {
-		return nil, fmt.Errorf("selecting file: %w", err)
+		return nil, nil, fmt.Errorf("selecting file: %w", err)
 	}
 
 	const headerSize = uint(0x20)
 
 	header, err := read(card.smartCard, 0, headerSize)
 	if err != nil {
-		return nil, fmt.Errorf("reading file header: %w", err)
+		return nil, nil, fmt.Errorf("reading file header: %w", err)
 	}
 
 	length, offset, err := parseVehicleCardFileSize(header)
 	if err != nil {
-		return nil, fmt.Errorf("parsing file header: %w", err)
+		return nil, nil, fmt.Errorf("parsing file header: %w", err)
 	}
 
+	if length > 4096-offset {
+		return nil, nil, cardErrors.ErrInvalidLength
+	}
+	output := append([]byte(nil), header[:offset]...)
+	start := offset
 	for length > 0 {
 		toRead := min(length, 0x64)
 		data, err := read(card.smartCard, offset, toRead)
 		if err != nil {
-			return nil, fmt.Errorf("reading file: %w", err)
+			return nil, nil, fmt.Errorf("reading file: %w", err)
 		}
 
-		if len(data) == 0 {
-			break
+		if len(data) == 0 || uint(len(data)) > toRead {
+			return nil, nil, cardErrors.ErrInvalidLength
 		}
 
 		output = append(output, data...)
@@ -227,7 +239,7 @@ func (card *VehicleCard) ReadFile(name []byte) ([]byte, error) {
 		length -= uint(len(data))
 	}
 
-	return output, nil
+	return output[start:], output, nil
 }
 
 func (card *VehicleCard) Test() bool {
