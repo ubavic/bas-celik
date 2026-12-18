@@ -22,7 +22,7 @@ Kreirani PDF dokument izgleda maksimalno približno dokumentu koji se dobija sa 
 
 ### Kriptografski elementi
 
-Aplikacija dozvoljava čitanje sertifikata sa lične karte kao i promenu PIN-koda. Čitanje sertifikata sa ostalih dokumenata je u planu.
+Aplikacija dozvoljava čitanje sertifikata sa lične karte kao i promenu PIN-koda. Na zdravstvenoj kartici možete pregledati i sačuvati sertifikate vlasnika i potpisnika. Baš Čelik proverava potpise četiri bloka podataka sa čipa. Provera ne obuhvata lance poverenja sertifikata niti podatke preuzete sa RFZO portala.
 
 ### eUprava i ePorezi
 

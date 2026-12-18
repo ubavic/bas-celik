@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"regexp"
@@ -38,29 +39,51 @@ func createCryptoUI() {
 	state.certs = nil
 	state.selectedCert = -1
 
-	gemaltoCard, ok := state.cardDocument.(*card.Gemalto)
-	if !ok {
+	state.certsSelectorButtons = nil
+	var canvasObjects []fyne.CanvasObject
+	var names []string
+	reader.CancelReaderPoler()
+	defer reader.RestartReaderPoler()
+	switch c := state.cardDocument.(type) {
+	case *card.Gemalto:
+		if err := c.LoadCertificates(); err != nil {
+			logger.Error(err)
+		}
+		state.certs = c.GetCertificates()
+	case *card.MedicalCard:
+		result := c.ReadCrypto()
+		add := func(cert *x509.Certificate, name string) {
+			if cert == nil {
+				return
+			}
+			for _, existing := range state.certs {
+				if cert.Equal(&existing) {
+					return
+				}
+			}
+			state.certs = append(state.certs, *cert)
+			names = append(names, name)
+		}
+		add(result.Holder, t("crypto.holder"))
+		for i, cert := range result.Signers {
+			add(cert, fmt.Sprintf("%s %d", t("crypto.signer"), i+1))
+		}
+		var lines []string
+		for i, label := range []string{t("crypto.documentData"), t("crypto.fixedData"), t("crypto.variableData"), t("crypto.adminData")} {
+			status := t("crypto.unverified")
+			if result.Matches[i] {
+				status = t("crypto.matches")
+			}
+			lines = append(lines, label+" — "+status)
+		}
+		lines = append(lines, t("crypto.medicalScope"))
+		canvasObjects = append(canvasObjects, widget.NewLabel(strings.Join(lines, "\n")))
+	default:
 		state.cryptoUi = nil
-		state.shell.SetStatus("crypto.wrongCard", fmt.Errorf("card could not be casted to Gemalto card"))
+		state.shell.SetStatus("crypto.wrongCard", fmt.Errorf("unsupported card type"))
 		return
 	}
-
-	reader.CancelReaderPoler()
-
-	err := gemaltoCard.LoadCertificates()
-	if err != nil {
-		logger.Error(err)
-	}
-
-	state.certs = gemaltoCard.GetCertificates()
-	state.selectedCert = 0
-
 	logger.Info(fmt.Sprintf("loaded %d certificates", len(state.certs)))
-
-	reader.RestartReaderPoler()
-
-	canvasObjects := []fyne.CanvasObject{}
-
 	if len(state.certs) == 0 {
 		spacer := `                                                     `
 		spacer += spacer + spacer
@@ -73,7 +96,7 @@ func createCryptoUI() {
 		certInfoObjects, selectCert := renderCertInformationObjects()
 
 		if len(state.certs) > 1 {
-			certSelector := renderCertSelector(selectCert)
+			certSelector := renderCertSelector(selectCert, names)
 			canvasObjects = append(canvasObjects, certSelector)
 		}
 
@@ -85,8 +108,10 @@ func createCryptoUI() {
 
 	buttons := []fyne.CanvasObject{}
 	exitButton := widget.NewButtonWithIcon(t("crypto.return"), theme.NavigateBackIcon(), closeCryptoUi)
-	changePinButton := widget.NewButton(t("crypto.changePin"), pinChange())
-	buttons = append(buttons, exitButton, layout.NewSpacer(), changePinButton)
+	buttons = append(buttons, exitButton, layout.NewSpacer())
+	if _, ok := state.cardDocument.(*card.Gemalto); ok {
+		buttons = append(buttons, widget.NewButton(t("crypto.changePin"), pinChange()))
+	}
 
 	if len(state.certs) > 0 {
 		saveCertButton := widget.NewButton(t("crypto.saveCert"), saveCert)
@@ -100,12 +125,15 @@ func createCryptoUI() {
 	state.cryptoUi = container.New(layout.NewVBoxLayout(), canvasObjects...)
 }
 
-func renderCertSelector(selectCert func(int)) fyne.CanvasObject {
+func renderCertSelector(selectCert func(int), names []string) fyne.CanvasObject {
 	state.certsSelectorButtons = make([]*widget.Button, 0, len(state.certs))
 	objects := make([]fyne.CanvasObject, 0, len(state.certs))
 
 	for i, cert := range state.certs {
 		name := extractCertShortName(cert.SerialNumber.String())
+		if len(names) > i {
+			name = names[i]
+		}
 
 		button := widget.NewButton(name, func() {
 			selectCert(i)
